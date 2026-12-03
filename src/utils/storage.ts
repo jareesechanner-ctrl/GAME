@@ -1,4 +1,5 @@
 import {
+  CampaignSubView,
   ClanId,
   CompanionRecord,
   CouncilFront,
@@ -24,11 +25,12 @@ export interface PersistedGameState {
   shards: number;
   territories: TerritoryNode[];
   grudge: Record<ClanId, number>;
+  clanFavor?: Record<ClanId, number>;
   kennel: CompanionRecord[];
   deployedIds: string[];
   defenseHistory: DefenseHistoryEntry[];
   finalChoice: 'RESEED' | 'HARVEST' | null;
-  campaignSubView: 'MAP' | 'COUNCIL' | 'RECON' | 'SPOILS' | 'EPILOGUE';
+  campaignSubView: CampaignSubView;
   councilFronts: CouncilFront[];
   selectedFront: CouncilFront | null;
   recon: ReconState;
@@ -47,6 +49,7 @@ export interface PersistedGameState {
   completedDrillIds: string[];
   drillBestGrades: Record<string, 'OPTIMAL' | 'CLEARED'>;
   claimedDrillBonusIds: string[];
+  visitedEncounterIds?: string[];
   trialTelemetry: TrialAttemptTelemetry[];
 }
 
@@ -91,6 +94,7 @@ export function clearPersistedCampaign(): void {
       selectedFront: null,
       lastSpoilsReport: null,
       defenseHistory: [],
+      visitedEncounterIds: [],
     };
     window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(cleaned));
   } catch {

@@ -14,6 +14,14 @@ export type GameScreenState =
   | 'VICTORY'
   | 'DEFEAT';
 
+export type CampaignSubView =
+  | 'MAP'
+  | 'RELATIONS'
+  | 'COUNCIL'
+  | 'RECON'
+  | 'SPOILS'
+  | 'EPILOGUE';
+
 export type Difficulty = 'Standard' | 'Veteran';
 
 export type Faction = 'PLAYER' | 'ENEMY';
@@ -47,7 +55,13 @@ export type TerrainType =
 
 export type TrapType = 'EMBER_MINE' | 'ROOT_SNARE';
 
-export type PlayerUnitClass = 'AILURUS' | 'LYNX' | 'KESTREL';
+export type PlayerUnitClass =
+  | 'AILURUS'
+  | 'LYNX'
+  | 'KESTREL'
+  | 'MOSSBACK'
+  | 'BADGER'
+  | 'OWL';
 export type EnemyUnitClass = 'HOUND' | 'TORTOISE' | 'DRONE';
 export type UnitClass = PlayerUnitClass | EnemyUnitClass;
 
@@ -56,7 +70,10 @@ export type ClanId =
   | 'CINDER_PACK'
   | 'PRISM_AERIE'
   | 'STONEHIDE_BASTION'
-  | 'HOLLOW_COURT';
+  | 'HOLLOW_COURT'
+  | 'ROOTWRIGHT_GUILD'
+  | 'SUNKEN_LANTERNS'
+  | 'DRIFT_WEAVERS';
 
 export type AbilityTag =
   | 'binding_constraint'
@@ -137,6 +154,19 @@ export interface Unit {
   voiceLabel?: string;
 }
 
+export type SectorMutatorId =
+  | 'ASH_WINDS'
+  | 'OVERCHARGED_CONDUITS'
+  | 'SHIFTING_RIFT_TILES'
+  | 'BLOOM_SPORE_SURGE'
+  | 'SOLAR_FLARE';
+
+export type TileHazardWarning =
+  | 'ASH_SQUALL'
+  | 'CONDUIT_SURGE'
+  | 'RIFT_OPEN'
+  | 'SPORE_POD';
+
 export interface Tile {
   x: number;
   y: number;
@@ -149,6 +179,8 @@ export interface Tile {
   hasFlag?: boolean;
   zoneOwner?: Faction | 'NEUTRAL';
   stormState?: 'SAFE' | 'WARNING' | 'ACTIVE';
+  hazardWarning?: TileHazardWarning;
+  tempRiftOpened?: boolean;
   trap?: TrapType;
   trapOwner?: Faction;
 }
@@ -220,6 +252,7 @@ export interface MissionConfig {
   briefing: string;
   operationType?: OperationType;
   terrainTemplateId?: string;
+  mutatorId?: SectorMutatorId;
   totalTurns: number;
   startingEp: number;
   terrainRows: string[];
@@ -325,6 +358,7 @@ export interface TerritoryNode {
   clanId: ClanId;
   terrainTemplateId: string;
   terrainLabel: string;
+  mutatorId?: SectorMutatorId;
   status: TerritoryStatus;
   sunpetalYield: number;
   shardYield: number;
@@ -340,6 +374,7 @@ export interface CouncilFront {
   operationType: OperationType;
   terrainTemplateId: string;
   terrainLabel: string;
+  mutatorId?: SectorMutatorId;
   sunpetalYield: number;
   shardYield: number;
   threat: number;
@@ -378,21 +413,67 @@ export interface BondPerkChoice {
 
 export type VoiceVariant = 'Standard' | 'Kinetic' | 'Bulwark' | 'Spotter';
 
+export type ConstructGrowthStage = 1 | 2 | 3;
+
 export interface CompanionRecord {
   id: string;
   name: string;
   pilotName: string;
   unitClass: PlayerUnitClass;
-  family: 'Feline' | 'Mustelid' | 'Avian';
+  family: 'Feline' | 'Mustelid' | 'Avian' | 'Chelonian';
   bondLevel: number;
+  growthStage?: ConstructGrowthStage;
+  battlesFought?: number;
   selectedPerks: Record<number, 'A' | 'B'>;
   baseHp: number;
   baseMove: number;
   baseArmor: number;
   voice: VoiceVariant;
   cooldownSeasons: number;
-  origin: 'Starter' | 'Tamed' | 'Prize' | 'Bred' | 'BossClaim';
+  origin: 'Starter' | 'Tamed' | 'Prize' | 'Bred' | 'BossClaim' | 'Adopted' | 'GuildRecruit';
+  recruitedClan?: ClanId;
   slotChoices?: Partial<Record<0 | 1 | 2, 'DEFAULT' | 'ALT'>>;
+}
+
+export interface AdoptionCandidate {
+  id: string;
+  name: string;
+  pilotName: string;
+  unitClass: PlayerUnitClass;
+  family: CompanionRecord['family'];
+  clanId: ClanId;
+  voice: VoiceVariant;
+  baseHp: number;
+  baseMove: number;
+  baseArmor: number;
+  costSunpetals: number;
+  minSeason: number;
+  storyBlurb: string;
+}
+
+export interface HearthEncounterChoice {
+  id: string;
+  label: string;
+  effectSummary: string;
+  sunpetalsDelta?: number;
+  shardsDelta?: number;
+  grudgeDelta?: { clanId: ClanId; amount: number };
+  reinforceGarrison?: number;
+  adoptCandidateId?: string;
+  promoteLowestGrowth?: boolean;
+  outcomeText: string;
+}
+
+export interface HearthEncounterSpec {
+  id: string;
+  season: number;
+  clanId: ClanId;
+  characterName: string;
+  roleLabel: string;
+  portraitSrc: string;
+  title: string;
+  dialogue: string;
+  choices: HearthEncounterChoice[];
 }
 
 // --- Trial Mode & Telemetry ---
@@ -465,6 +546,10 @@ export interface TrainingDrillSpec {
   modelName: string;
   title: string;
   subtitle: string;
+  coreConcept: string;
+  keyQuestion: string;
+  realLifeApplication: string;
+  commonPitfall: string;
   storyHook: string;
   tacticalGoal: string;
   tacticalClue: string;

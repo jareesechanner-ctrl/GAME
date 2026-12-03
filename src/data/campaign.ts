@@ -1,9 +1,17 @@
 import {
+  AdoptionCandidate,
   BondPerkChoice,
   CompanionRecord,
+  HearthEncounterSpec,
   TerritoryNode,
   VoiceVariant,
 } from '../types/game';
+import {
+  ELDER_BRAM_PORTRAIT,
+  HOLLOW_ENVOY_PORTRAIT,
+  UNIT_PORTRAITS,
+  VEYRA_PORTRAIT,
+} from './portraits';
 
 export const INITIAL_TERRITORIES: TerritoryNode[] = [
   // Act I: Sunpetal Reach (Seasons 1-4)
@@ -16,6 +24,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'CINDER_PACK',
     terrainTemplateId: 'sunpetal-reach',
     terrainLabel: 'Sunpetal Reach',
+    mutatorId: 'BLOOM_SPORE_SURGE',
     status: 'OWNED',
     sunpetalYield: 4,
     shardYield: 2,
@@ -31,6 +40,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'CINDER_PACK',
     terrainTemplateId: 'sunpetal-reach',
     terrainLabel: 'Sunpetal Reach',
+    mutatorId: 'ASH_WINDS',
     status: 'THREATENED',
     sunpetalYield: 3,
     shardYield: 2,
@@ -44,14 +54,16 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     act: 1,
     xPct: 33,
     yPct: 76,
-    clanId: 'CINDER_PACK',
+    clanId: 'PRISM_AERIE',
     terrainTemplateId: 'prism-terraces',
     terrainLabel: 'Prism Terraces',
+    mutatorId: 'OVERCHARGED_CONDUITS',
     status: 'CONTESTED',
     sunpetalYield: 4,
     shardYield: 1,
     garrison: 2,
     threat: 3,
+    hasPrizeConstruct: true,
   },
   {
     id: 't-ashroot-ford',
@@ -62,6 +74,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'CINDER_PACK',
     terrainTemplateId: 'sunpetal-reach',
     terrainLabel: 'Sunpetal Reach',
+    mutatorId: 'SOLAR_FLARE',
     status: 'THREATENED',
     sunpetalYield: 3,
     shardYield: 3,
@@ -79,6 +92,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'PRISM_AERIE',
     terrainTemplateId: 'shattered-causeway',
     terrainLabel: 'Shattered Causeway',
+    mutatorId: 'SHIFTING_RIFT_TILES',
     status: 'CONTESTED',
     sunpetalYield: 4,
     shardYield: 3,
@@ -95,11 +109,13 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'PRISM_AERIE',
     terrainTemplateId: 'prism-terraces',
     terrainLabel: 'Prism Terraces',
+    mutatorId: 'OVERCHARGED_CONDUITS',
     status: 'CONTESTED',
     sunpetalYield: 3,
     shardYield: 4,
     garrison: 2,
     threat: 4,
+    hasWildConstruct: true,
   },
   {
     id: 't-rift-promenade',
@@ -110,6 +126,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'PRISM_AERIE',
     terrainTemplateId: 'shattered-causeway',
     terrainLabel: 'Shattered Causeway',
+    mutatorId: 'SHIFTING_RIFT_TILES',
     status: 'THREATENED',
     sunpetalYield: 5,
     shardYield: 2,
@@ -126,6 +143,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'PRISM_AERIE',
     terrainTemplateId: 'prism-terraces',
     terrainLabel: 'Prism Terraces',
+    mutatorId: 'ASH_WINDS',
     status: 'CONTESTED',
     sunpetalYield: 4,
     shardYield: 3,
@@ -143,6 +161,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'STONEHIDE_BASTION',
     terrainTemplateId: 'heart-of-grove',
     terrainLabel: 'Heart of the Grove',
+    mutatorId: 'SOLAR_FLARE',
     status: 'CONTESTED',
     sunpetalYield: 5,
     shardYield: 3,
@@ -159,11 +178,13 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'STONEHIDE_BASTION',
     terrainTemplateId: 'heart-of-grove',
     terrainLabel: 'Heart of the Grove',
+    mutatorId: 'OVERCHARGED_CONDUITS',
     status: 'THREATENED',
     sunpetalYield: 5,
     shardYield: 4,
     garrison: 3,
     threat: 5,
+    hasWildConstruct: true,
   },
   {
     id: 't-root-sanctum',
@@ -174,6 +195,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'HOLLOW_COURT',
     terrainTemplateId: 'heart-of-grove',
     terrainLabel: 'Heart of the Grove',
+    mutatorId: 'BLOOM_SPORE_SURGE',
     status: 'CONTESTED',
     sunpetalYield: 6,
     shardYield: 4,
@@ -189,6 +211,7 @@ export const INITIAL_TERRITORIES: TerritoryNode[] = [
     clanId: 'HOLLOW_COURT',
     terrainTemplateId: 'heart-of-grove',
     terrainLabel: 'Heart of the Grove',
+    mutatorId: 'BLOOM_SPORE_SURGE',
     status: 'CONTESTED',
     sunpetalYield: 6,
     shardYield: 5,
@@ -205,6 +228,8 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     unitClass: 'AILURUS',
     family: 'Mustelid',
     bondLevel: 1,
+    growthStage: 2,
+    battlesFought: 0,
     selectedPerks: {},
     baseHp: 8,
     baseMove: 4,
@@ -212,6 +237,7 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     voice: 'Standard',
     cooldownSeasons: 0,
     origin: 'Starter',
+    recruitedClan: 'SUNPETAL_KIN',
   },
   {
     id: 'comp-lynx-sora',
@@ -220,6 +246,8 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     unitClass: 'LYNX',
     family: 'Feline',
     bondLevel: 1,
+    growthStage: 2,
+    battlesFought: 0,
     selectedPerks: {},
     baseHp: 10,
     baseMove: 3,
@@ -227,6 +255,7 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     voice: 'Standard',
     cooldownSeasons: 0,
     origin: 'Starter',
+    recruitedClan: 'SUNPETAL_KIN',
   },
   {
     id: 'comp-kestrel-tarin',
@@ -235,6 +264,8 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     unitClass: 'KESTREL',
     family: 'Avian',
     bondLevel: 1,
+    growthStage: 2,
+    battlesFought: 0,
     selectedPerks: {},
     baseHp: 6,
     baseMove: 4,
@@ -242,6 +273,7 @@ export const INITIAL_COMPANIONS: CompanionRecord[] = [
     voice: 'Standard',
     cooldownSeasons: 0,
     origin: 'Starter',
+    recruitedClan: 'SUNPETAL_KIN',
   },
 ];
 
@@ -339,14 +371,343 @@ export const ACT_STORY_EVENTS: Record<
 > = {
   1: {
     title: 'Act I · Sunpetal Reach',
-    body: 'Beneath the Basin sleeps the Great Bloom, a resonance root keeping every bonded construct alive. As the new Warden of the Sunpetal Kin, defend the twin Plinths from the Cinder Pack and learn to read every telegraphed strike.',
+    body: 'Beneath the Basin sleeps the Great Bloom. Meet friendly guild envoys at your Hearth, adopt stray Sprout constructs to grow in battle, and repel the Cinder Pack and southern Aerie scouts.',
   },
   2: {
     title: 'Act II · Shattered Causeway',
-    body: 'The Prism Aerie controls the chasm bridges ahead. Break their firing lines across the rifts—and capture wild or rival Prize constructs to expand your Kennel, though stolen Prizes ignite Clan Grudges.',
+    body: 'Drift-Weaver nomads and Sunken Lantern tinkers cross the chasm bridges ahead. Expand your Kennel through adoption, Wild taming, and Breeding—though stealing rival Prizes ignites Clan Grudges.',
   },
   3: {
     title: 'Act III · Heart of the Grove',
-    body: 'The Stonehide Bastion guards the old roots while the Hollow Court studies your last three defenses to counter your habits. At Season 12, choose whether to Reseed the Basin in shared light or Harvest every Plinth for your clan.',
+    body: 'Ascend your companions to Apex Bloom form as the Stonehide Bastion and adaptive Hollow Court converge. At Season 12, choose whether to Reseed the Basin in shared light or Harvest every Plinth.',
   },
 };
+
+export const ADOPTION_SANCTUARY_POOL: AdoptionCandidate[] = [
+  {
+    id: 'adopt-bramble-mossback',
+    name: 'Bramble Mossback',
+    pilotName: 'Apprentice Tomas (Rootwright)',
+    unitClass: 'MOSSBACK',
+    family: 'Chelonian',
+    clanId: 'ROOTWRIGHT_GUILD',
+    voice: 'Bulwark',
+    baseHp: 10,
+    baseMove: 3,
+    baseArmor: 2,
+    costSunpetals: 2,
+    minSeason: 1,
+    storyBlurb:
+      'A gentle Rootwright sanctuary guardian plated in crystal moss. Shrugs off light chip hits and anchors choke points.',
+  },
+  {
+    id: 'adopt-spark-badger',
+    name: 'Spark Lantern Badger',
+    pilotName: 'Nyx (Spark-Tinker)',
+    unitClass: 'BADGER',
+    family: 'Mustelid',
+    clanId: 'SUNKEN_LANTERNS',
+    voice: 'Kinetic',
+    baseHp: 8,
+    baseMove: 4,
+    baseArmor: 0,
+    costSunpetals: 2,
+    minSeason: 1,
+    storyBlurb:
+      'Conduit sapper raised beneath Ochre Quarry. Marks armored targets, throws mines 3 tiles, and pairs with Ailurus in the Hearth.',
+  },
+  {
+    id: 'adopt-zephyr-owl',
+    name: 'Zephyr Glint Owl',
+    pilotName: 'Lyra (Gale-Cantor)',
+    unitClass: 'OWL',
+    family: 'Avian',
+    clanId: 'DRIFT_WEAVERS',
+    voice: 'Spotter',
+    baseHp: 7,
+    baseMove: 4,
+    baseArmor: 0,
+    costSunpetals: 3,
+    minSeason: 1,
+    storyBlurb:
+      'High-thermal wind-mystic that knocks foes 2 tiles from afar, heals allies at Range 3, and pairs with Kestrel in the Hearth.',
+  },
+  {
+    id: 'adopt-ember-kit',
+    name: 'Cinder-Pelt Strider',
+    pilotName: 'Veyra (Pack Defector)',
+    unitClass: 'AILURUS',
+    family: 'Mustelid',
+    clanId: 'CINDER_PACK',
+    voice: 'Kinetic',
+    baseHp: 8,
+    baseMove: 4,
+    baseArmor: 1,
+    costSunpetals: 2,
+    minSeason: 1,
+    storyBlurb:
+      'Rescued Cinder-border outrider kit eager for a real squad. Strong +1 Push Kinetic lineage ready to grow.',
+  },
+  {
+    id: 'adopt-dewclaw-cub',
+    name: 'Dewclaw Lynx Cub',
+    pilotName: 'Sora’s Sanctuary Foster',
+    unitClass: 'LYNX',
+    family: 'Feline',
+    clanId: 'SUNPETAL_KIN',
+    voice: 'Bulwark',
+    baseHp: 10,
+    baseMove: 3,
+    baseArmor: 1,
+    costSunpetals: 2,
+    minSeason: 1,
+    storyBlurb:
+      'Young Feline blossom warden rescued near Sunpetal Gate—lets Sora breed a Bulwark lineage in the Hearth.',
+  },
+  {
+    id: 'adopt-slate-kestrel',
+    name: 'Gale-Crest Kestrel',
+    pilotName: 'Orin (Aerie Ex-Spotter)',
+    unitClass: 'KESTREL',
+    family: 'Avian',
+    clanId: 'PRISM_AERIE',
+    voice: 'Spotter',
+    baseHp: 6,
+    baseMove: 4,
+    baseArmor: 0,
+    costSunpetals: 2,
+    minSeason: 2,
+    storyBlurb:
+      'Decommissioned Aerie scout re-tuned with Spotter optics (+1 Max Range on ranged shots).',
+  },
+];
+
+export function getSeasonalAdoptionCandidates(
+  season: number,
+  kennel: CompanionRecord[]
+): AdoptionCandidate[] {
+  const existingNames = new Set(kennel.map((c) => c.name));
+  const eligible = ADOPTION_SANCTUARY_POOL.filter(
+    (cand) => cand.minSeason <= season && !existingNames.has(cand.name)
+  );
+  const fallback = ADOPTION_SANCTUARY_POOL.filter((cand) => !existingNames.has(cand.name));
+  const pool = eligible.length >= 3 ? eligible : fallback.length > 0 ? fallback : ADOPTION_SANCTUARY_POOL;
+  return pool.slice(0, 3);
+}
+
+export const HEARTH_ENCOUNTERS: HearthEncounterSpec[] = [
+  {
+    id: 'enc-s1-bram',
+    season: 1,
+    clanId: 'ROOTWRIGHT_GUILD',
+    characterName: 'Elder Bram',
+    roleLabel: 'Guildmaster · Rootwright Guild',
+    portraitSrc: ELDER_BRAM_PORTRAIT,
+    title: 'An Ally Beneath the Roots',
+    dialogue:
+      '“Well met, Warden! We Rootwrights carved the old Plinths long before the Cinder Pack started burning bridges. One of our young Mossback Sentinels lost its patrol near Sunpetal Gate—take it into your Kennel, or take our survey charts to read enemy lanes.”',
+    choices: [
+      {
+        id: 'bram-adopt',
+        label: 'Adopt "Bramble" (Mossback Sentinel)',
+        effectSummary: 'Free Recruit · New Armored Class (Chelonian) joins Kennel at Stage 1 Sprout',
+        adoptCandidateId: 'adopt-bramble-mossback',
+        outcomeText:
+          'Bramble lumbers warmly beside Sora’s hearth. Deploy or nurture Bramble in Kennel & Hearth!',
+      },
+      {
+        id: 'bram-intel',
+        label: 'Accept Guild Survey & Quarry Stone',
+        effectSummary: '+2 Recon Shards · +1 Garrison on Sunpetal Gate',
+        shardsDelta: 2,
+        reinforceGarrison: 1,
+        outcomeText:
+          'Bram hands over crystal sounding-rods and sends two masons to shore up your home gate.',
+      },
+    ],
+  },
+  {
+    id: 'enc-s2-nyx',
+    season: 2,
+    clanId: 'SUNKEN_LANTERNS',
+    characterName: 'Nyx',
+    roleLabel: 'Master Tinker · Sunken Lanterns',
+    portraitSrc: UNIT_PORTRAITS.BADGER,
+    title: 'Sparks from the Lower Conduits',
+    dialogue:
+      '“Your squad fights cleanly on the flagstones, Warden. Our Sunken Lanterns keep the subterranean conduits lit—if you have a berth, my Lantern Badger sapper can mark armored foes and sling mines right into Cinder flanks.”',
+    choices: [
+      {
+        id: 'nyx-adopt',
+        label: 'Recruit "Spark Lantern Badger"',
+        effectSummary: 'Free Recruit · New Sapper Class (Mustelid) joins Kennel at Stage 1 Sprout',
+        adoptCandidateId: 'adopt-spark-badger',
+        outcomeText:
+          'Nyx’s Lantern Badger snaps its copper coils briskly—and shares the Mustelid family with Kael for Hearth breeding!',
+      },
+      {
+        id: 'nyx-cache',
+        label: 'Trade for Conduit Sunpetals',
+        effectSummary: '+3 Sunpetals · +1 Recon Shard',
+        sunpetalsDelta: 3,
+        shardsDelta: 1,
+        outcomeText:
+          'Nyx siphons reserve amber sap from the lower vault into your storage flasks.',
+      },
+    ],
+  },
+  {
+    id: 'enc-s3-lyra',
+    season: 3,
+    clanId: 'DRIFT_WEAVERS',
+    characterName: 'Lyra',
+    roleLabel: 'Gale-Cantor · Drift-Weaver Nomads',
+    portraitSrc: UNIT_PORTRAITS.OWL,
+    title: 'Wings Over the Causeway',
+    dialogue:
+      '“Prism Aerie batteries think they own the skyways, yet their drones fly blind in crosswinds. My apprentice Glint Owl can hurl raiders two tiles toward any chasm—or we can train your current Sprouts to awaken faster.”',
+    choices: [
+      {
+        id: 'lyra-adopt',
+        label: 'Adopt "Zephyr Glint Owl"',
+        effectSummary: 'Free Recruit · New Wind Mystic Class (Avian) joins Kennel at Stage 1 Sprout',
+        adoptCandidateId: 'adopt-zephyr-owl',
+        outcomeText:
+          'Zephyr folds its brass-tipped wings cleanly beside Tarin—opening Avian Hearth breeding too!',
+      },
+      {
+        id: 'lyra-growth',
+        label: 'Thermal Awakening Training',
+        effectSummary: 'Awaken/Grow your youngest Kennel construct +1 Stage · +1 Shard',
+        promoteLowestGrowth: true,
+        shardsDelta: 1,
+        outcomeText:
+          'Lyra runs your squad through high-altitude wind drills, accelerating your construct’s growth!',
+      },
+    ],
+  },
+  {
+    id: 'enc-s4-veyra',
+    season: 4,
+    clanId: 'CINDER_PACK',
+    characterName: 'Veyra',
+    roleLabel: 'Ex-Outrider · Cinder Pack Defector',
+    portraitSrc: VEYRA_PORTRAIT,
+    title: 'Ashes Turned Against Varkos',
+    dialogue:
+      '“Varkos is rallying for the Season 4 Alpha assault. I walked out when he ordered Plinths torched instead of claimed. Let my orphaned Ailurus kit run with your Kin—or take my pack routes to cool Cinder anger.”',
+    choices: [
+      {
+        id: 'veyra-adopt',
+        label: 'Adopt "Cinder-Pelt Strider"',
+        effectSummary: 'Free Recruit · Kinetic Ailurus joins Kennel · +1 Shard',
+        adoptCandidateId: 'adopt-ember-kit',
+        shardsDelta: 1,
+        outcomeText:
+          'Veyra’s scarred Ailurus bonds instantly with Kael, bringing fierce Kinetic knockback to your bench.',
+      },
+      {
+        id: 'veyra-parley',
+        label: 'Send Truce Emissaries',
+        effectSummary: '-25 Cinder Pack Grudge · +2 Sunpetals',
+        grudgeDelta: { clanId: 'CINDER_PACK', amount: -25 },
+        sunpetalsDelta: 2,
+        outcomeText:
+          'Veyra’s border scouts divert half a Cinder raiding column away from your outer posts.',
+      },
+    ],
+  },
+  {
+    id: 'enc-s5-orin',
+    season: 5,
+    clanId: 'PRISM_AERIE',
+    characterName: 'Orin',
+    roleLabel: 'Archivist · Prism Aerie Dissident',
+    portraitSrc: UNIT_PORTRAITS.KESTREL,
+    title: 'Cracks in the Aerie Prism',
+    dialogue:
+      '“Act II opens across the Shattered Causeway. Not everyone in the Aerie agrees with Aurex’s blockade—I have an unbonded Spotter Kestrel looking for true air, and cipher keys to our bridge relays.”',
+    choices: [
+      {
+        id: 'orin-adopt',
+        label: 'Adopt "Gale-Crest Kestrel"',
+        effectSummary: 'Free Recruit · Spotter Kestrel (+1 Max Range) joins Kennel',
+        adoptCandidateId: 'adopt-slate-kestrel',
+        outcomeText:
+          'Orin tunes the Kestrel’s prism lenses and hands you the leash.',
+      },
+      {
+        id: 'orin-ciphers',
+        label: 'Take Aerie Bridge Ciphers',
+        effectSummary: '+3 Recon Shards · -15 Prism Aerie Grudge',
+        shardsDelta: 3,
+        grudgeDelta: { clanId: 'PRISM_AERIE', amount: -15 },
+        outcomeText:
+          'Orin’s cipher slates unlock extra Recon tiers before your Causeway push.',
+      },
+    ],
+  },
+  {
+    id: 'enc-s7-bram',
+    season: 7,
+    clanId: 'ROOTWRIGHT_GUILD',
+    characterName: 'Elder Bram',
+    roleLabel: 'Deepforge Artisan · Rootwright Guild',
+    portraitSrc: ELDER_BRAM_PORTRAIT,
+    title: 'Heartwood Awakening',
+    dialogue:
+      '“Your constructs have weathered storms and bridge-rifts alike. Bring your companions to the warm kiln—we can temper one frame to its next Growth Stage right now, or reinforce your weakest border before the Archon stirs.”',
+    choices: [
+      {
+        id: 'bram-evolve',
+        label: 'Temper Construct Growth Stage',
+        effectSummary: 'Promote your lowest-stage construct (+Stage Growth) · +2 Sunpetals',
+        promoteLowestGrowth: true,
+        sunpetalsDelta: 2,
+        outcomeText:
+          'Glowing root-amber fuses into the construct’s joints—its Growth Stage climbs higher!',
+      },
+      {
+        id: 'bram-fortify',
+        label: 'Reinforce Frontier Masonry',
+        effectSummary: '+2 Garrison on Home Territory · +2 Shards',
+        reinforceGarrison: 2,
+        shardsDelta: 2,
+        outcomeText:
+          'Rootwright stone-workers seal your frontier approaches ahead of the coming siege.',
+      },
+    ],
+  },
+  {
+    id: 'enc-s9-vael',
+    season: 9,
+    clanId: 'HOLLOW_COURT',
+    characterName: 'Envoy Vael',
+    roleLabel: 'Speaker · The Hollow Court',
+    portraitSrc: HOLLOW_ENVOY_PORTRAIT,
+    title: 'The Court Weighs Your Habits',
+    dialogue:
+      '“Warden of the Sunpetal Kin. Arbiter Vesper has watched every Plinth you shielded and every pillar you raised. Yet even the Hollow Court wonders if the Bloom might endure another way—accept our Sunpetal offering or spar with Stonehide openly.”',
+    choices: [
+      {
+        id: 'vael-bloom',
+        label: 'Accept Court Bloom-Draft',
+        effectSummary: '+4 Sunpetals · Promote lowest-stage construct (+Stage Growth)',
+        sunpetalsDelta: 4,
+        promoteLowestGrowth: true,
+        outcomeText:
+          'Vael leaves a pale crystal phial—its sap surges straight through your Kennel’s youngest construct.',
+      },
+      {
+        id: 'vael-truce',
+        label: 'Broker Stonehide Safe-Conduct',
+        effectSummary: '-25 Stonehide Grudge · +3 Recon Shards',
+        grudgeDelta: { clanId: 'STONEHIDE_BASTION', amount: -25 },
+        shardsDelta: 3,
+        outcomeText:
+          'Stonehide siege captains lower their banners along one flank, buying breathing room.',
+      },
+    ],
+  },
+];
+

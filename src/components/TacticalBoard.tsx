@@ -1,5 +1,5 @@
 import React from 'react';
-import { Compass, MessageSquare, Shield } from 'lucide-react';
+import { Compass, Crosshair, MessageSquare, Shield, Skull } from 'lucide-react';
 import {
   AbilitySpec,
   CombatVfx,
@@ -7,16 +7,23 @@ import {
   FloatingPopup,
   GridCoord,
   OperationType,
+  SectorMutatorId,
   Tile,
   Unit,
   UnitBanterBubble,
 } from '../types/game';
 import {
+  AbilityHoverPreview,
+  BoardComboHighlight,
   GRID_COLS,
   GRID_ROWS,
+  MoveTilePreview,
   computePullVector,
   computePushVector,
+  findBoardComboHighlights,
   getUnitAt,
+  previewMoveAndStrikeOptions,
+  previewPlayerAbilityHover,
   previewPush,
 } from '../utils/tactics';
 import {
@@ -69,6 +76,9 @@ interface TacticalBoardProps {
   deploymentZoneActive?: boolean;
   prebaseTargetMode?: 'SHIELD' | 'MONOLITH' | 'EMBER_MINE' | 'ROOT_SNARE' | null;
   incomingWaveMarkers?: WaveEdgeMarker[];
+  turn?: number;
+  ep?: number;
+  mutatorId?: SectorMutatorId;
   onTileClick: (x: number, y: number) => void;
   onTileHover: (coord: GridCoord | null) => void;
 }
@@ -97,12 +107,16 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   deploymentZoneActive = false,
   prebaseTargetMode = null,
   incomingWaveMarkers = [],
+  turn = 1,
+  ep = 3,
+  mutatorId,
   onTileClick,
   onTileHover,
 }) => {
   const [imgErrors, setImgErrors] = React.useState<Record<string, boolean>>({});
   const [mapImgError, setMapImgError] = React.useState(false);
   const [tokenView, setTokenView] = React.useState<'PORTRAIT' | 'ICON'>('PORTRAIT');
+  const [combosEnabled, setCombosEnabled] = React.useState(true);
   const selectedUnit = units.find((u) => u.id === selectedUnitId) ?? null;
 
   const battlemap = getBattlemapForMission(terrainTemplateId, operationType, missionId);
@@ -170,6 +184,50 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
       };
     }
   }
+
+  const hoverAbilityPreview: AbilityHoverPreview | null =
+    !deploymentZoneActive &&
+    hoveredCoord &&
+    selectedUnit &&
+    selectedUnit.faction === 'PLAYER' &&
+    activeAbility &&
+    isTargetable(hoveredCoord.x, hoveredCoord.y)
+      ? previewPlayerAbilityHover(
+          selectedUnit.id,
+          activeAbility,
+          hoveredCoord.x,
+          hoveredCoord.y,
+          units,
+          tiles,
+          turn
+        )
+      : null;
+
+  const moveTilePreview: MoveTilePreview | null =
+    !deploymentZoneActive &&
+    showCollisionPreview &&
+    hoveredCoord &&
+    selectedUnit &&
+    selectedUnit.faction === 'PLAYER' &&
+    isReachable(hoveredCoord.x, hoveredCoord.y) &&
+    !getUnitAt(units, hoveredCoord.x, hoveredCoord.y)
+      ? previewMoveAndStrikeOptions(
+          selectedUnit.id,
+          hoveredCoord.x,
+          hoveredCoord.y,
+          activeAbility,
+          units,
+          tiles,
+          ep,
+          turn,
+          mutatorId
+        )
+      : null;
+
+  const comboHighlights: BoardComboHighlight[] = React.useMemo(() => {
+    if (deploymentZoneActive || !showCollisionPreview || !combosEnabled) return [];
+    return findBoardComboHighlights(units, tiles, selectedUnitId, ep, mutatorId);
+  }, [deploymentZoneActive, showCollisionPreview, combosEnabled, units, tiles, selectedUnitId, ep, mutatorId]);
 
   return (
     <div className="relative bg-[#faf6f0] border border-slate-300 rounded-xl p-2.5 sm:p-3.5 shadow-sm select-none">
@@ -241,6 +299,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
             <div
               className="relative grid grid-cols-8 gap-0"
               role="grid"
+              data-board-grid="true"
               aria-label="Tactical battlefield grid"
             >
               {tiles.map((row, y) =>
@@ -356,18 +415,44 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
                   const portraitSrc = unit ? getUnitPortrait(unit) : '';
                   const portraitKey = unit ? `${unit.unitClass}-${unit.isPrize ? 'P' : 'N'}-${unit.clanId ?? 'S'}` : '';
+                  const tilePreview =
+                    hoverAbilityPreview &&
+                    hoverAbilityPreview.x === x &&
+                    hoverAbilityPreview.y === y
+                      ? hoverAbilityPreview
+                      : null;
+                  const activeMovePreview =
+                    moveTilePreview &&
+                    moveTilePreview.moveX === x &&
+                    moveTilePreview.moveY === y
+                      ? moveTilePreview
+                      : null;
+                  const moveStrikeTarget = moveTilePreview?.targets.find(
+                    (t) => t.x === x && t.y === y
+                  );
+                  const comboForTile = comboHighlights.find(
+                    (c) => c.x === x && c.y === y
+                  );
 
                   return (
                     <button
                       key={`${x}-${y}`}
                       type="button"
+                      data-tile-coord={`${x}-${y}`}
                       onClick={() => onTileClick(x, y)}
                       onMouseEnter={() => onTileHover({ x, y })}
                       onMouseLeave={() => onTileHover(null)}
+                      onFocus={() => onTileHover({ x, y })}
                       aria-label={`Tile ${String.fromCharCode(65 + x)}${y + 1}, ${tile.terrain.toLowerCase()}${
                         tile.trap ? `, armed ${tile.trap.toLowerCase()}` : ''
                       }${
+                        tile.hazardWarning ? `, hazard ${tile.hazardWarning.toLowerCase()}` : ''
+                      }${
                         unit ? `, ${unit.name}, ${unit.hp} of ${unit.maxHp} HP` : ''
+                      }${tilePreview ? `, Preview: ${tilePreview.headline}` : ''}${
+                        activeMovePreview && activeMovePreview.targets.length > 0
+                          ? `, ${activeMovePreview.targets.length} targets in range after move`
+                          : ''
                       }`}
                       className={`relative aspect-square min-h-[54px] sm:min-h-[68px] lg:min-h-[78px] transition-all duration-150 flex flex-col items-center justify-center p-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#38bdf8] ${terrainSurface} ${
                         isSelected
@@ -381,11 +466,61 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         inDeployZone
                           ? 'ring-1 ring-inset ring-[#7dd3fc]/85 bg-[#0ea5e9]/18'
                           : ''
-                      } ${targetRingClass}`}
+                      } ${targetRingClass} ${
+                        tilePreview || activeMovePreview ? 'z-30' : ''
+                      }`}
                     >
-                      {/* Subtle Corner Registration Ticks on Plain Stone Tiles */}
-                      {tile.terrain === 'PLAIN' && isHovered && !unit && (
-                        <div className="absolute inset-1 border border-white/60 pointer-events-none" />
+                      {/* High-Visibility Keyboard & Hover Cursor Reticle */}
+                      {isHovered && (
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0.5 rounded-sm border-2 border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] pointer-events-none z-25"
+                        />
+                      )}
+
+                      {/* Solar Flare Even-Turn Exposed Stone Heat Tint */}
+                      {mutatorId === 'SOLAR_FLARE' &&
+                        turn % 2 === 0 &&
+                        tile.terrain === 'PLAIN' &&
+                        !tile.stormState && (
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-[#f59e0b]/15 pointer-events-none"
+                          />
+                        )}
+
+                      {/* Sector Mutator Multi-Turn Hazard Warning Overlays */}
+                      {tile.hazardWarning === 'RIFT_OPEN' && (
+                        <>
+                          <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#a855f7] bg-[#7c3aed]/18 pointer-events-none z-10" />
+                          <span className="absolute bottom-0.5 left-1 z-15 px-1 rounded-xs bg-[#581c87]/92 text-[#f3e8ff] text-[7px] font-mono font-bold leading-tight pointer-events-none">
+                            RIFT NEXT
+                          </span>
+                        </>
+                      )}
+                      {tile.hazardWarning === 'ASH_SQUALL' && (
+                        <>
+                          <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#f97316] bg-[#ea580c]/15 pointer-events-none z-10" />
+                          <span className="absolute bottom-0.5 left-1 z-15 px-1 rounded-xs bg-[#9a3412]/92 text-[#ffedd5] text-[7px] font-mono font-bold leading-tight pointer-events-none">
+                            SQUALL ◄
+                          </span>
+                        </>
+                      )}
+                      {tile.hazardWarning === 'CONDUIT_SURGE' && (
+                        <>
+                          <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#38bdf8] bg-[#0284c7]/15 pointer-events-none z-10" />
+                          <span className="absolute bottom-0.5 left-1 z-15 px-1 rounded-xs bg-[#0c4a6e]/92 text-[#e0f2fe] text-[7px] font-mono font-bold leading-tight pointer-events-none">
+                            ARC NEXT
+                          </span>
+                        </>
+                      )}
+                      {tile.hazardWarning === 'SPORE_POD' && (
+                        <>
+                          <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#22c55e] bg-[#15803d]/18 pointer-events-none z-10" />
+                          <span className="absolute bottom-0.5 left-1 z-15 px-1 rounded-xs bg-[#14532d]/92 text-[#dcfce7] text-[7px] font-mono font-bold leading-tight pointer-events-none">
+                            SPORE
+                          </span>
+                        </>
                       )}
 
                       {/* Wave Warning Marker on Edge Tiles */}
@@ -847,11 +982,223 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         pushPreviewData.finalX === x &&
                         pushPreviewData.finalY === y && (
                           <div className="absolute inset-0.5 rounded-md border-2 border-[#fb923c] bg-[#ea580c]/25 pointer-events-none flex items-end justify-center pb-0.5 z-20">
-                            <span className="px-1 py-0.5 bg-[#0f172a] text-white text-[9px] font-mono font-semibold rounded-xs whitespace-nowrap shadow-sm">
-                              {pushPreviewData.label}
+                            <span className="inline-flex items-center gap-1 px-1 py-0.5 bg-[#0f172a] text-white text-[9px] font-mono font-semibold rounded-xs whitespace-nowrap shadow-sm">
+                              {hoverAbilityPreview?.isLethal && (
+                                <Skull className="w-2.5 h-2.5 text-[#fca5a5]" />
+                              )}
+                              <span>{pushPreviewData.label}</span>
                             </span>
                           </div>
                         )}
+
+                      {/* Cross-Unit & Environmental Combo Setup Highlight */}
+                      {comboForTile && !tilePreview && !moveStrikeTarget && (
+                        <div
+                          title={comboForTile.summary}
+                          className={`absolute inset-0.5 rounded-md border pointer-events-none z-20 ${
+                            comboForTile.kind === 'LETHAL'
+                              ? 'border-[#ef4444]/85'
+                              : comboForTile.kind === 'POD'
+                              ? 'border-[#fb923c]/90'
+                              : 'border-[#f59e0b]/85'
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-0.5 left-0.5 px-1 py-0.5 rounded-xs text-[7px] font-mono font-bold leading-none shadow-sm border ${
+                              comboForTile.kind === 'LETHAL'
+                                ? 'bg-[#991b1b] text-[#fef2f2] border-[#fca5a5]/50'
+                                : comboForTile.kind === 'POD'
+                                ? 'bg-[#9a3412] text-[#ffedd5] border-[#fdba74]/50'
+                                : 'bg-[#0f172a]/92 text-[#fde68a] border-[#f59e0b]/60'
+                            }`}
+                          >
+                            {comboForTile.badge}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Move-to-Strike Reachable Target Ring */}
+                      {moveStrikeTarget && (
+                        <div
+                          aria-hidden="true"
+                          className={`absolute inset-0.5 rounded-md border-2 border-dashed pointer-events-none z-25 flex items-start justify-center pt-0.5 ${
+                            moveStrikeTarget.isLethal
+                              ? 'border-[#ef4444] bg-[#991b1b]/22'
+                              : 'border-[#f59e0b] bg-[#f59e0b]/18'
+                          }`}
+                        >
+                          <span
+                            className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded-xs text-[8px] font-mono font-bold leading-none shadow-sm ${
+                              moveStrikeTarget.isLethal
+                                ? 'bg-[#991b1b] text-[#fef2f2]'
+                                : 'bg-[#0f172a] text-[#fde68a]'
+                            }`}
+                          >
+                            {moveStrikeTarget.isLethal && (
+                              <Skull className="w-2.5 h-2.5 text-[#fca5a5]" />
+                            )}
+                            <span>{moveStrikeTarget.isLethal ? 'LETHAL' : 'IN RANGE'}</span>
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Lethal Skull Target Tile Stamp */}
+                      {tilePreview?.isLethal && (
+                        <div
+                          aria-hidden="true"
+                          className="absolute top-0.5 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-0.5 px-1 py-0.5 rounded-xs bg-[#991b1b] text-[#fef2f2] border border-[#fecaca]/60 text-[8px] font-mono font-bold leading-none shadow-md pointer-events-none"
+                        >
+                          <Skull className="w-2.5 h-2.5" />
+                          <span>KILL</span>
+                        </div>
+                      )}
+
+                      {/* Live Move-to-Strike Hover Preview Tooltip */}
+                      {activeMovePreview && (
+                        <div
+                          role="tooltip"
+                          className={`absolute ${
+                            y <= 1 ? 'top-[104%] mt-1' : 'bottom-[104%] mb-1'
+                          } ${
+                            x <= 1
+                              ? 'left-0'
+                              : x >= GRID_COLS - 2
+                              ? 'right-0'
+                              : 'left-1/2 -translate-x-1/2'
+                          } z-50 w-max max-w-[248px] rounded-lg border border-[#38bdf8] bg-[#0f172a] text-[#faf6f0] px-2.5 py-2 shadow-xl pointer-events-none text-left`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="text-[10px] font-mono font-semibold text-[#7dd3fc]">
+                              Move → {String.fromCharCode(65 + x)}
+                              {y + 1} · {activeMovePreview.abilityName}
+                            </span>
+                            {activeMovePreview.targets.some((t) => t.isLethal) && (
+                              <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-xs bg-[#991b1b] text-[#fef2f2] text-[8px] font-mono font-bold leading-none shrink-0">
+                                <Skull className="w-2.5 h-2.5" />
+                                <span>LETHAL</span>
+                              </span>
+                            )}
+                          </div>
+
+                          {activeMovePreview.tileNotes.length > 0 && (
+                            <div className="text-[10px] text-[#bbf7d0] leading-tight mb-1 space-y-0.5">
+                              {activeMovePreview.tileNotes.map((note, idx) => (
+                                <div key={idx}>{note}</div>
+                              ))}
+                            </div>
+                          )}
+
+                          {activeMovePreview.targets.length > 0 ? (
+                            <div className="pt-1 border-t border-slate-700/80 space-y-1">
+                              <div className="text-[9px] font-mono text-slate-400">
+                                Targets in range ({activeMovePreview.targets.length}):
+                              </div>
+                              {activeMovePreview.targets.slice(0, 3).map((tgt) => (
+                                <div
+                                  key={`${tgt.x}-${tgt.y}`}
+                                  className="text-[10px] font-mono leading-tight flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-slate-200 truncate max-w-[115px]">
+                                    {tgt.targetName}
+                                  </span>
+                                  <span
+                                    className={`font-semibold shrink-0 ${
+                                      tgt.isLethal
+                                        ? 'text-[#fca5a5]'
+                                        : tgt.hasCollision
+                                        ? 'text-[#fde68a]'
+                                        : 'text-[#fdba74]'
+                                    }`}
+                                  >
+                                    {tgt.headline}
+                                  </span>
+                                </div>
+                              ))}
+                              {activeMovePreview.targets.length > 3 && (
+                                <div className="text-[9px] font-mono text-slate-400">
+                                  +{activeMovePreview.targets.length - 3} more targets
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-[10px] text-slate-400">
+                              No targets in range from this tile
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Live Damage / Knockback / Lethal Hover Preview Tooltip */}
+                      {tilePreview && (
+                        <div
+                          role="tooltip"
+                          className={`absolute ${
+                            y <= 1 ? 'top-[104%] mt-1' : 'bottom-[104%] mb-1'
+                          } ${
+                            x <= 1
+                              ? 'left-0'
+                              : x >= GRID_COLS - 2
+                              ? 'right-0'
+                              : 'left-1/2 -translate-x-1/2'
+                          } z-50 w-max max-w-[238px] rounded-lg border bg-[#0f172a] text-[#faf6f0] px-2.5 py-2 shadow-xl pointer-events-none text-left ${
+                            tilePreview.isLethal
+                              ? 'border-[#ef4444]'
+                              : tilePreview.kind === 'HEAL'
+                              ? 'border-[#10b981]'
+                              : 'border-slate-500'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="text-[10px] font-mono font-semibold text-slate-300 truncate">
+                              {tilePreview.title}
+                            </span>
+                            {tilePreview.isLethal && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-[#991b1b] text-[#fef2f2] text-[9px] font-mono font-bold leading-none shrink-0">
+                                <Skull className="w-2.5 h-2.5" />
+                                <span>
+                                  LETHAL
+                                  {tilePreview.lethalCount > 1
+                                    ? ` ×${tilePreview.lethalCount}`
+                                    : ''}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+
+                          <div
+                            className={`text-xs font-mono font-bold tabular-nums leading-snug ${
+                              tilePreview.isLethal
+                                ? 'text-[#fca5a5]'
+                                : tilePreview.kind === 'HEAL'
+                                ? 'text-[#6ee7b7]'
+                                : tilePreview.kind === 'TRAP'
+                                ? 'text-[#fcd34d]'
+                                : 'text-[#fdba74]'
+                            }`}
+                          >
+                            {tilePreview.headline}
+                          </div>
+
+                          {tilePreview.effects.length > 0 && (
+                            <ul className="mt-1 space-y-0.5 text-[10px] text-slate-200 leading-tight">
+                              {tilePreview.effects.map((eff, idx) => (
+                                <li key={idx} className="flex items-start gap-1">
+                                  <span className="text-slate-400">•</span>
+                                  <span>{eff}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {tilePreview.secondaryHits.length > 0 && (
+                            <div className="mt-1.5 pt-1 border-t border-slate-700/90 space-y-0.5 text-[10px] font-mono text-[#fed7aa] leading-tight">
+                              {tilePreview.secondaryHits.map((hit, idx) => (
+                                <div key={idx}>{hit}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Floating Combat Popups */}
                       {tilePopups.map((popup) => {
@@ -973,6 +1320,16 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                 >
                   <path d="M0,0 L6,3 L0,6 Z" fill="#fb923c" />
                 </marker>
+                <marker
+                  id="move-strike-arrow"
+                  markerWidth="6"
+                  markerHeight="6"
+                  refX="5"
+                  refY="3"
+                  orient="auto"
+                >
+                  <path d="M0,0 L6,3 L0,6 Z" fill="#f59e0b" />
+                </marker>
               </defs>
 
               {units.map((u) => {
@@ -1012,6 +1369,41 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   </g>
                 );
               })}
+
+              {/* Cross-Unit / Hazard Combo Alignment Vectors */}
+              {comboHighlights.map((combo) => {
+                if (combo.hazardX === undefined || combo.hazardY === undefined) return null;
+                return (
+                  <line
+                    key={`combo-${combo.x}-${combo.y}`}
+                    x1={combo.x * 100 + 50}
+                    y1={combo.y * 100 + 50}
+                    x2={combo.hazardX * 100 + 50}
+                    y2={combo.hazardY * 100 + 50}
+                    stroke={combo.kind === 'LETHAL' ? '#ef4444' : '#f59e0b'}
+                    strokeWidth="3.2"
+                    strokeDasharray="6 4"
+                    strokeOpacity="0.82"
+                    markerEnd="url(#move-strike-arrow)"
+                  />
+                );
+              })}
+
+              {/* Move-to-Strike Vectors from Hovered Blue Move Tile */}
+              {moveTilePreview &&
+                moveTilePreview.targets.map((tgt) => (
+                  <line
+                    key={`mv-tgt-${tgt.x}-${tgt.y}`}
+                    x1={moveTilePreview.moveX * 100 + 50}
+                    y1={moveTilePreview.moveY * 100 + 50}
+                    x2={tgt.x * 100 + 50}
+                    y2={tgt.y * 100 + 50}
+                    stroke={tgt.isLethal ? '#ef4444' : '#f59e0b'}
+                    strokeWidth="3.6"
+                    strokeDasharray="7 4"
+                    markerEnd="url(#move-strike-arrow)"
+                  />
+                ))}
 
               {pushPreviewData && (
                 <line
@@ -1175,6 +1567,22 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {showCollisionPreview && !deploymentZoneActive && (
+            <button
+              type="button"
+              onClick={() => setCombosEnabled((prev) => !prev)}
+              aria-pressed={combosEnabled}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                combosEnabled
+                  ? 'bg-[#fffbeb] text-[#92400e] border-[#f59e0b]/70 hover:border-[#d97706]'
+                  : 'bg-slate-100 text-slate-500 border-slate-200 hover:text-slate-700'
+              }`}
+            >
+              <Crosshair className="w-3 h-3" />
+              <span>{combosEnabled ? 'Combos On' : 'Combos Off'}</span>
+            </button>
+          )}
+
           {onToggleBanter && (
             <button
               type="button"
@@ -1220,6 +1628,21 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Compact Keyboard Controls Bar */}
+      <div className="mt-2 pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+        <span>
+          <strong className="text-slate-700">Tab</strong> Cycle Squad ·{' '}
+          <strong className="text-slate-700">Arrows</strong> Cursor ·{' '}
+          <strong className="text-slate-700">Enter</strong> Confirm
+        </span>
+        <span>
+          <strong className="text-slate-700">1–3</strong> Skills ·{' '}
+          <strong className="text-slate-700">W</strong> Wait ·{' '}
+          <strong className="text-slate-700">U</strong> Undo ·{' '}
+          <strong className="text-slate-700">Space</strong> End Turn
+        </span>
       </div>
     </div>
   );

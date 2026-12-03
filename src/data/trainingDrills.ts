@@ -165,6 +165,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Systems Thinking',
     title: '01 · The Dry Conduit',
     subtitle: 'Find the Binding Constraint',
+    coreConcept:
+      'Every system produces output at the pace of its single tightest limit—the binding constraint. Improving parts that are not the bottleneck creates busywork without increasing real throughput.',
+    keyQuestion: 'What single limit is actually holding everything else back right now?',
+    realLifeApplication:
+      'In software and manufacturing (Theory of Constraints), speeding up a fast database query will not make checkout faster if one external payment call takes four seconds. In budgets or project pipelines, find whether time, cash, or review bandwidth is the true choke point before optimizing anything else.',
+    commonPitfall:
+      'Polishing steps that are easy to improve while leaving the actual bottleneck untouched.',
     storyHook:
       'You start with only 1 EP while two Cinder Hounds lunge toward twin Sanctuary Plinths.',
     tacticalGoal: 'Keep at least one Sanctuary Plinth standing through Turn 2.',
@@ -232,6 +239,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Second-Order Thinking',
     title: '02 · The Twin Sparks',
     subtitle: 'Trace What Happens Next',
+    coreConcept:
+      'First-order thinking only asks "What happens right now?" Second-order thinking traces the chain reaction that follows—how people, incentives, and systems respond one and two steps later.',
+    keyQuestion: 'And then what happens after the immediate result?',
+    realLifeApplication:
+      'If a company pays support agents strictly for closing tickets quickly (first-order: faster closures), agents start splitting issues into tiny tickets and rushing answers—spiking repeat bugs and customer churn (second-order). Good engineers and leaders trace downstream ripple effects before acting.',
+    commonPitfall:
+      'Stopping your analysis as soon as an action looks good on step one.',
     storyHook:
       'Armored siege enemies line up beside a Volatile Sunpetal Pod and an Ancient Monolith.',
     tacticalGoal: 'Clear the attackers while defending the central Sanctuary Plinth.',
@@ -299,6 +313,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Opportunity Cost',
     title: '03 · One Action, Two Fronts',
     subtitle: 'Compare Next-Best Alternative',
+    coreConcept:
+      'Because time, energy, and money are finite, the true cost of any choice is not its sticker price—it is the value of the best alternative you had to pass up to take it.',
+    keyQuestion: 'If I spend this hour, dollar, or action here, what better move becomes impossible?',
+    realLifeApplication:
+      'Spending three weeks building a low-impact feature does not just cost developer hours—it costs the customer retention you forfeited by delaying a core reliability fix. Even "free" commitments carry an opportunity cost equal to your best alternative use of that time.',
+    commonPitfall:
+      'Judging an option in isolation ("Is this useful?") instead of comparing it against what it crowds out.',
     storyHook:
       'During an Outpost Breach, a retreating Drone tempts Kael south while the Relay Beacons sit north and east.',
     tacticalGoal: 'Shatter both Enemy Relay Beacons within 2 turns.',
@@ -366,6 +387,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Inversion',
     title: '04 · Where the Breach Begins',
     subtitle: 'Name How the Plan Could Fail',
+    coreConcept:
+      'Instead of only brainstorming how to win, flip the problem backward: identify every path that guarantees failure, then block those catastrophic failure modes first.',
+    keyQuestion: 'If this plan failed completely, what caused it—and how do we remove that risk?',
+    realLifeApplication:
+      'Before launching critical software or expeditions, teams run a "pre-mortem": assume the launch already failed six months from now and list why (untested rollback, single point of failure, exhausted cash). Preventing ruin beats chasing clever upside.',
+    commonPitfall:
+      'Planning only for the best-case scenario while leaving obvious single points of failure exposed.',
     storyHook:
       'A fragile Sanctuary Plinth sits along a narrow causeway flanked by Abyssal Chasms.',
     tacticalGoal: 'Hold the lone Sanctuary Plinth through Turn 2.',
@@ -433,6 +461,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Causal Reasoning',
     title: '05 · The Two-Turn Bet',
     subtitle: 'Judge Cause & Effect',
+    coreConcept:
+      'Seeing two events happen together is correlation; causal reasoning isolates the exact mechanism driving an outcome and makes falsifiable predictions beforehand to test your model.',
+    keyQuestion: 'What exact mechanism produces this effect, and what specific outcome should I predict before testing?',
+    realLifeApplication:
+      'When signups jump on the same day you tweak a button and launch a promo, intuition credits the button. Writing down explicit forecasts before an A/B experiment—or tracking whether actual results match your expected mechanism—prevents false confidence and superstition.',
+    commonPitfall:
+      'Explaining outcomes backward ("It worked, so my theory was right") instead of predicting results forward.',
     storyHook:
       'Tarin sets a live forecast challenge: resolve your turn, then wager on the exact Plinth HP and enemies left standing.',
     tacticalGoal: 'Survive Turn 2 AND score 0 Forecast Error before ending Turn 1.',
@@ -501,6 +536,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Margin of Safety',
     title: '06 · Buffer Against the Storm',
     subtitle: 'Size a Margin of Safety',
+    coreConcept:
+      'Because forecasts and measurements always carry hidden uncertainty, durable plans build spare reserve capacity beyond the bare minimum needed for normal conditions.',
+    keyQuestion: 'If my estimate is off by 30%, does the plan survive cleanly or collapse?',
+    realLifeApplication:
+      'Bridge engineers design spans to carry multiples of expected traffic weight; investors insist on buying well below estimated intrinsic value (Benjamin Graham); households hold 3–6 months of cash runway. Redundancy is not waste—it is protection against reality.',
+    commonPitfall:
+      'Operating at 100% capacity with zero slack so one unexpected delay or shock triggers cascading failure.',
     storyHook:
       'The Abyssal Storm Ring is closing inward while your wounded constructs face hungry Hounds.',
     tacticalGoal: 'Outlast and defeat all rivals inside the shrinking Crucible Ring.',
@@ -568,6 +610,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'Pareto Principle',
     title: '07 · Save One Root',
     subtitle: 'Decide What Matters Most',
+    coreConcept:
+      'Causes and results are rarely distributed equally—in most systems, roughly 20% of inputs generate 80% of outcomes. Smart triage concentrates energy on the decisive few rather than treating all tasks equally.',
+    keyQuestion: 'Which small fraction of actions actually decides whether we win or lose?',
+    realLifeApplication:
+      'In software reliability, fixing the top 10% of root crash patterns often resolves 80% of user outages. In busy teams, polishing low-impact details while the core product stalls feels productive—effective leaders deliberately sacrifice trivial wins to guarantee the decisive objective.',
+    commonPitfall:
+      'Spreading effort evenly across everything ("false equality") and failing on the one thing that mattered.',
     storyHook:
       'Two Sanctuary Plinths are besieged simultaneously—but you only need ONE standing at Turn 2 to hold the territory.',
     tacticalGoal: 'End Turn 2 with at least one Sanctuary Plinth standing.',
@@ -636,6 +685,13 @@ export const TRAINING_DRILLS: TrainingDrillSpec[] = [
     modelName: 'OODA Loop',
     title: '08 · Shifting Signals',
     subtitle: 'Update After Feedback',
+    coreConcept:
+      'Coined by strategist John Boyd, the OODA Loop (Observe, Orient, Decide, Act) is a rapid feedback cycle: update your mental map the moment new facts arrive rather than clinging to a stale script.',
+    keyQuestion: 'What changed just now, and how should my plan adapt faster than the situation shifts?',
+    realLifeApplication:
+      'During live production outages, emergency medicine, or competitive markets, rigid multi-step plans fail the instant assumptions break. Great responders inspect live telemetry (Observe), update their diagnosis (Orient), ship a focused fix (Decide & Act), and loop immediately.',
+    commonPitfall:
+      'Stubbornly forcing Plan A after reality has already invalidated its core premise.',
     storyHook:
       'Hollow Court forces contest Control Zones A, B, and C while a Turn 2 flank wave shifts which sector is safe.',
     tacticalGoal: 'Control all 3 Zones immediately, or hold more Zones than foes after Turn 2.',

@@ -80,6 +80,53 @@ export const UnitSprite: React.FC<UnitSpriteProps> = ({ unitClass, className = '
         </svg>
       );
 
+    case 'MOSSBACK':
+      // Living mossy stone carapace sentinel
+      return (
+        <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
+          <rect x="13" y="42" width="10" height="12" rx="2.5" fill="#3F6212" stroke="#1E293B" strokeWidth="2.2" />
+          <rect x="41" y="42" width="10" height="12" rx="2.5" fill="#3F6212" stroke="#1E293B" strokeWidth="2.2" />
+          <path d="M10 43 C10 21, 52 21, 54 43 Z" fill="#65A30D" stroke="#1E293B" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M16 40 C17 28, 45 28, 46 40 Z" fill="#84CC16" stroke="#1E293B" strokeWidth="1.8" />
+          <path d="M46 31 L56 32 L54 41 L46 42 Z" fill="#A3B18A" stroke="#1E293B" strokeWidth="2" strokeLinejoin="round" />
+          <circle cx="51" cy="36" r="2" fill="#F97316" />
+          <path d="M28 21 L32 13 L36 21 Z" fill="#F59E0B" stroke="#1E293B" strokeWidth="1.6" />
+          <path d="M20 26 L23 19 L27 25 Z" fill="#FBBF24" stroke="#1E293B" strokeWidth="1.5" />
+        </svg>
+      );
+
+    case 'BADGER':
+      // Agile brass-coil lantern sapper badger
+      return (
+        <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
+          <rect x="17" y="42" width="7" height="12" rx="2" fill="#475569" stroke="#1E293B" strokeWidth="2" />
+          <rect x="38" y="42" width="7" height="12" rx="2" fill="#475569" stroke="#1E293B" strokeWidth="2" />
+          <path d="M13 35 L20 26 H42 L53 33 L46 44 H16 Z" fill="#3B7197" stroke="#1E293B" strokeWidth="2.2" strokeLinejoin="round" />
+          {/* Glowing Ember Lantern Pack */}
+          <rect x="17" y="16" width="13" height="14" rx="3" fill="#EA580C" stroke="#1E293B" strokeWidth="2" />
+          <circle cx="23.5" cy="23" r="3.6" fill="#FEF08A" />
+          {/* Badger Striped Snout */}
+          <path d="M40 26 L48 21 L57 30 L48 35 Z" fill="#F8FAFC" stroke="#1E293B" strokeWidth="2.1" strokeLinejoin="round" />
+          <path d="M43 27 L52 29" stroke="#1E293B" strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="49" cy="26" r="2" fill="#F59E0B" />
+        </svg>
+      );
+
+    case 'OWL':
+      // Brass-feathered prism Glint Owl mystic
+      return (
+        <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
+          <path d="M9 28 L22 22 L22 42 L11 36 Z" fill="#D97706" stroke="#1E293B" strokeWidth="2.1" strokeLinejoin="round" />
+          <path d="M55 28 L42 22 L42 42 L53 36 Z" fill="#D97706" stroke="#1E293B" strokeWidth="2.1" strokeLinejoin="round" />
+          <ellipse cx="32" cy="33" rx="13" ry="17" fill="#F8FAFC" stroke="#1E293B" strokeWidth="2.3" />
+          <path d="M22 18 L26 11 L32 17 L38 11 L42 18" fill="#B45309" stroke="#1E293B" strokeWidth="2" strokeLinejoin="round" />
+          <circle cx="27" cy="25" r="3.4" fill="#2DD4BF" stroke="#1E293B" strokeWidth="1.6" />
+          <circle cx="37" cy="25" r="3.4" fill="#2DD4BF" stroke="#1E293B" strokeWidth="1.6" />
+          <polygon points="32,27 35,32 32,35 29,32" fill="#F59E0B" stroke="#1E293B" strokeWidth="1.4" />
+          <polygon points="32,37 36,42 32,47 28,42" fill="#0D9488" stroke="#1E293B" strokeWidth="1.4" />
+        </svg>
+      );
+
     case 'HOUND':
       // Feral Scorched Hound (dark charcoal & crimson-orange core)
       return (

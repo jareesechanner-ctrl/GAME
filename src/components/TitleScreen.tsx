@@ -2,7 +2,14 @@ import React, { useState } from 'react';
 import { Shield, Swords, Compass, ArrowRight, RotateCcw } from 'lucide-react';
 import { Difficulty, MissionConfig } from '../types/game';
 import { MISSIONS } from '../data/missions';
-import { UNIT_PORTRAITS, getBattlemapForMission } from '../data/portraits';
+import {
+  BATTLE_BACKDROPS_TRIO,
+  HERO_CITADEL_IMAGE,
+  TERRAIN_TILES_SHEET,
+  UNIT_PORTRAITS,
+  UNIT_TURNAROUND_SHEETS,
+  getBattlemapForMission,
+} from '../data/portraits';
 import { formatSavedTimestamp } from '../utils/storage';
 import { UnitSprite } from './UnitSprite';
 
@@ -39,6 +46,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenTrialMode,
   onStartSkirmish,
 }) => {
+  const [heroImgError, setHeroImgError] = useState(false);
   const [img1Error, setImg1Error] = useState(false);
   const [img2Error, setImg2Error] = useState(false);
   const [squadImgErrors, setSquadImgErrors] = useState<Record<string, boolean>>({});
@@ -242,62 +250,91 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </div>
 
-            {/* Right Column: Dual World Artwork Showcase */}
-            <div className="lg:col-span-6 grid grid-cols-2 gap-4 items-stretch">
+            {/* Right Column: Ironbloom Citadel Hero & Construct Turnarounds */}
+            <div className="lg:col-span-6 flex flex-col gap-4">
               <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
-                <div className="relative flex-1 min-h-[300px] bg-white flex items-center justify-center overflow-hidden">
-                  {!img1Error ? (
+                <div className="relative aspect-[16/9] w-full bg-[#faf6f0] overflow-hidden">
+                  {!heroImgError ? (
                     <img
-                      src="/assets/aistudio/image_820712c8.png"
-                      alt="Outrider riding the armored mechanical red panda strider construct"
+                      src={HERO_CITADEL_IMAGE}
+                      alt="Ironbloom coastal citadel overlooking the sea with construct walkers crossing the causeway bridge"
                       referrerPolicy="no-referrer"
-                      onError={() => setImg1Error(true)}
-                      className="w-full h-full object-cover object-top"
+                      onError={() => setHeroImgError(true)}
+                      className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="p-6 flex flex-col items-center justify-center text-center bg-slate-50 w-full h-full">
-                      <UnitSprite unitClass="AILURUS" className="w-24 h-24 mb-3" />
-                      <span className="text-sm font-semibold text-slate-800">
-                        Ailurus Strider
-                      </span>
+                    <div className="w-full h-full flex items-center justify-center bg-slate-100 text-xs font-mono text-slate-500">
+                      Ironbloom Coastal Citadel
                     </div>
                   )}
-                </div>
-                <div className="px-4 py-3 border-t border-slate-200 bg-white">
-                  <div className="text-sm font-semibold text-slate-900">
-                    Kael &amp; Ailurus Strider
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Outrider Vanguard · Shard Volley
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
+                  <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-center justify-between gap-2 text-xs text-white">
+                    <span className="font-display font-bold text-sm">
+                      Ironbloom Citadel · Sunpetal Reach
+                    </span>
+                    <span className="font-mono text-[11px] text-amber-200">
+                      12 Sanctuaries · 8 Clans
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
-                <div className="relative flex-1 min-h-[300px] bg-white flex items-center justify-center overflow-hidden">
-                  {!img2Error ? (
-                    <img
-                      src="/assets/aistudio/image_b7891eb1.png"
-                      alt="Blossom Keeper bonding with the floral-crowned mechanical lynx guardian"
-                      referrerPolicy="no-referrer"
-                      onError={() => setImg2Error(true)}
-                      className="w-full h-full object-cover object-top"
-                    />
-                  ) : (
-                    <div className="p-6 flex flex-col items-center justify-center text-center bg-slate-50 w-full h-full">
-                      <UnitSprite unitClass="LYNX" className="w-24 h-24 mb-3" />
-                      <span className="text-sm font-semibold text-slate-800">
-                        Lynx Warden
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div className="px-4 py-3 border-t border-slate-200 bg-white">
-                  <div className="text-sm font-semibold text-slate-900">
-                    Sora &amp; Lynx Warden
+              <div className="grid grid-cols-2 gap-4 flex-1">
+                <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
+                  <div className="relative aspect-[4/3] bg-[#faf6f0] flex items-center justify-center overflow-hidden p-1">
+                    {!img1Error ? (
+                      <img
+                        src={UNIT_TURNAROUND_SHEETS.AILURUS ?? UNIT_PORTRAITS.AILURUS}
+                        alt="Kael and the armored Ailurus Strider construct sheet"
+                        referrerPolicy="no-referrer"
+                        onError={() => setImg1Error(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <div className="p-4 flex flex-col items-center justify-center text-center bg-slate-50 w-full h-full">
+                        <UnitSprite unitClass="AILURUS" className="w-16 h-16 mb-2" />
+                        <span className="text-xs font-semibold text-slate-800">
+                          Ailurus Strider
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Sanctuary Guardian · Sunpetal Mend
+                  <div className="px-3.5 py-2.5 border-t border-slate-200 bg-white">
+                    <div className="text-sm font-semibold text-slate-900">
+                      Kael &amp; Ailurus Strider
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      Outrider Vanguard · Shard Volley
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
+                  <div className="relative aspect-[4/3] bg-[#faf6f0] flex items-center justify-center overflow-hidden p-1">
+                    {!img2Error ? (
+                      <img
+                        src={UNIT_TURNAROUND_SHEETS.LYNX ?? UNIT_PORTRAITS.LYNX}
+                        alt="Sora and the mossy Lynx Warden construct sheet"
+                        referrerPolicy="no-referrer"
+                        onError={() => setImg2Error(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <div className="p-4 flex flex-col items-center justify-center text-center bg-slate-50 w-full h-full">
+                        <UnitSprite unitClass="LYNX" className="w-16 h-16 mb-2" />
+                        <span className="text-xs font-semibold text-slate-800">
+                          Lynx Warden
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="px-3.5 py-2.5 border-t border-slate-200 bg-white">
+                    <div className="text-sm font-semibold text-slate-900">
+                      Sora &amp; Lynx Warden
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      Sanctuary Guardian · Sunpetal Mend
+                    </div>
                   </div>
                 </div>
               </div>
@@ -432,6 +469,31 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <div className="rounded-lg border border-slate-300 bg-white overflow-hidden">
+                  <img
+                    src={TERRAIN_TILES_SHEET}
+                    alt="Isometric Basin terrain tiles including forest, water, chasm, and sanctum stone"
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-[16/7] object-cover bg-[#faf6f0]"
+                  />
+                  <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-600 border-t border-slate-200">
+                    Basin Terrain Tiles
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-300 bg-white overflow-hidden">
+                  <img
+                    src={BATTLE_BACKDROPS_TRIO}
+                    alt="Sunpetal Terraces, Cinder Ridge, and Heartgrove Ruins battle biomes"
+                    referrerPolicy="no-referrer"
+                    className="w-full aspect-[16/7] object-cover bg-[#faf6f0]"
+                  />
+                  <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-600 border-t border-slate-200">
+                    Three Act Battle Biomes
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div id="constructs" className="lg:col-span-7">
@@ -463,16 +525,16 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   },
                 ].map((item) => (
                   <div key={item.unitClass} className="p-5 flex items-start gap-4">
-                    <div className="w-16 h-16 rounded-lg bg-[#faf6f0] border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
+                    <div className="w-28 h-20 rounded-lg bg-[#faf6f0] border border-slate-300 overflow-hidden flex items-center justify-center shrink-0 p-1">
                       {!squadImgErrors[item.unitClass] ? (
                         <img
-                          src={UNIT_PORTRAITS[item.unitClass]}
+                          src={UNIT_TURNAROUND_SHEETS[item.unitClass] ?? UNIT_PORTRAITS[item.unitClass]}
                           alt={item.name}
                           referrerPolicy="no-referrer"
                           onError={() =>
                             setSquadImgErrors((prev) => ({ ...prev, [item.unitClass]: true }))
                           }
-                          className="w-full h-full object-cover object-top"
+                          className="w-full h-full object-contain"
                         />
                       ) : (
                         <UnitSprite unitClass={item.unitClass} className="w-12 h-12" />

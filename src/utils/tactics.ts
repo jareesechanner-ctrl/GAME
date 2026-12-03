@@ -9,10 +9,13 @@ import {
   GridCoord,
   MissionConfig,
   OperationType,
+  SectorMutatorId,
   TerrainType,
   Tile,
   Unit,
 } from '../types/game';
+import { getEffectiveAbilityRange } from '../data/mutators';
+import { createSeededRng } from './rng';
 
 export interface BanterCue {
   unitId: string;
@@ -124,6 +127,87 @@ export function buildGridFromMission(mission: MissionConfig): Tile[][] {
   return grid;
 }
 
+export function telegraphMutatorHazards(
+  tiles: Tile[][],
+  mutatorId: SectorMutatorId | undefined,
+  turn: number,
+  seed: number
+): void {
+  for (let y = 0; y < GRID_ROWS; y++) {
+    for (let x = 0; x < GRID_COLS; x++) {
+      if (tiles[y]?.[x]) {
+        tiles[y][x].hazardWarning = undefined;
+      }
+    }
+  }
+
+  if (!mutatorId || turn % 2 === 0) return;
+
+  if (mutatorId === 'OVERCHARGED_CONDUITS') {
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        if (tiles[y]?.[x]?.terrain === 'CONDUIT') {
+          for (const [dx, dy] of dirs) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (inBounds(nx, ny) && isWalkableTerrain(tiles[ny][nx].terrain)) {
+              tiles[ny][nx].hazardWarning = 'CONDUIT_SURGE';
+            }
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  if (mutatorId === 'ASH_WINDS') {
+    const rows = turn === 1 ? [1, 4] : [2, 3];
+    for (const ry of rows) {
+      for (let x = 2; x <= 6; x++) {
+        const t = tiles[ry]?.[x];
+        if (t && isWalkableTerrain(t.terrain)) {
+          t.hazardWarning = 'ASH_SQUALL';
+        }
+      }
+    }
+    return;
+  }
+
+  if (mutatorId === 'SHIFTING_RIFT_TILES' || mutatorId === 'BLOOM_SPORE_SURGE') {
+    const rng = createSeededRng(seed + turn * 409);
+    const candidates: Tile[] = [];
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 2; x <= 6; x++) {
+        const t = tiles[y]?.[x];
+        if (
+          t &&
+          t.terrain === 'PLAIN' &&
+          !t.trap &&
+          !t.hasFlag &&
+          !t.tempRiftOpened
+        ) {
+          candidates.push(t);
+        }
+      }
+    }
+    const targetCount = Math.min(2, candidates.length);
+    for (let i = 0; i < targetCount; i++) {
+      const idx = rng.int(0, candidates.length - 1);
+      const picked = candidates.splice(idx, 1)[0];
+      if (picked) {
+        picked.hazardWarning =
+          mutatorId === 'SHIFTING_RIFT_TILES' ? 'RIFT_OPEN' : 'SPORE_POD';
+      }
+    }
+  }
+}
+
 export function inBounds(x: number, y: number): boolean {
   return x >= 0 && x < GRID_COLS && y >= 0 && y < GRID_ROWS;
 }
@@ -202,15 +286,17 @@ export function getTargetableTiles(
   unit: Unit,
   ability: AbilitySpec,
   tiles: Tile[][],
-  units: Unit[]
+  units: Unit[],
+  mutatorId?: SectorMutatorId
 ): GridCoord[] {
   if (unit.hasActed) return [];
 
+  const effMaxRange = getEffectiveAbilityRange(ability.maxRange, mutatorId);
   const targets: GridCoord[] = [];
   for (let y = 0; y < GRID_ROWS; y++) {
     for (let x = 0; x < GRID_COLS; x++) {
       const d = manhattan(unit.x, unit.y, x, y);
-      if (d < ability.minRange || d > ability.maxRange) continue;
+      if (d < ability.minRange || d > effMaxRange) continue;
 
       const occupant = getUnitAt(units, x, y);
       const tile = tiles[y][x];
@@ -848,7 +934,14 @@ export function resolvePlayerAbility(
 ): ActionResolution {
   const units = unitsIn.map((u) => ({
     ...u,
-    intent: u.intent ? { ...u.intent } : u.intent,
+    intent: u.intent
+      ? {
+          ...u.intent,
+          splashCoords: u.intent.splashCoords
+            ? u.intent.splashCoords.map((c) => ({ ...c }))
+            : undefined,
+        }
+      : u.intent,
   }));
   const tiles = tilesIn.map((row) => row.map((t) => ({ ...t })));
   const popups: FloatingPopup[] = [];
@@ -1423,6 +1516,911 @@ export function resolvePlayerAbility(
   };
 }
 
+export interface AbilityHoverPreview {
+  x: number;
+  y: number;
+  kind: 'ATTACK' | 'POD' | 'BEACON' | 'HEAL' | 'TRAP';
+  title: string;
+  headline: string;
+  isLethal: boolean;
+  lethalCount: number;
+  effects: string[];
+  secondaryHits: string[];
+}
+
+export function previewPlayerAbilityHover(
+  attackerId: string,
+  ability: AbilitySpec,
+  targetX: number,
+  targetY: number,
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  turn = 1
+): AbilityHoverPreview | null {
+  const attacker = unitsIn.find((u) => u.id === attackerId && u.hp > 0);
+  const tileBefore = tilesIn[targetY]?.[targetX];
+  if (!attacker || !tileBefore) return null;
+
+  const coordLabel = `${String.fromCharCode(65 + targetX)}${targetY + 1}`;
+
+  if (ability.placeTrap) {
+    const isMine = ability.placeTrap === 'EMBER_MINE';
+    return {
+      x: targetX,
+      y: targetY,
+      kind: 'TRAP',
+      title: `${ability.name} · ${coordLabel}`,
+      headline: isMine ? 'Arm Ember Mine' : 'Arm Sunpetal Snare',
+      isLethal: false,
+      lethalCount: 0,
+      effects: isMine
+        ? ['3 Armor-Piercing dmg + Marked when triggered']
+        : ['1 dmg + Rooted + Cancels enemy telegraph'],
+      secondaryHits: [],
+    };
+  }
+
+  const res = resolvePlayerAbility(
+    attackerId,
+    ability,
+    targetX,
+    targetY,
+    unitsIn,
+    tilesIn,
+    turn
+  );
+
+  if (ability.healAmount) {
+    const effects: string[] = [];
+    for (const p of res.popups) {
+      effects.push(`${String.fromCharCode(65 + p.x)}${p.y + 1}: ${p.text}`);
+    }
+    return {
+      x: targetX,
+      y: targetY,
+      kind: 'HEAL',
+      title: `${ability.name} · ${coordLabel}`,
+      headline:
+        effects.length > 1
+          ? `Support (${effects.length} targets)`
+          : effects[0] ?? 'Shield / Mend',
+      isLethal: false,
+      lethalCount: 0,
+      effects,
+      secondaryHits: [],
+    };
+  }
+
+  if (tileBefore.terrain === 'VOLATILE_POD') {
+    const secondaryHits: string[] = [];
+    let kills = 0;
+    for (const before of unitsIn) {
+      if (before.hp <= 0) continue;
+      const after = res.units.find((u) => u.id === before.id);
+      const afterHp = after ? after.hp : 0;
+      if (afterHp < before.hp || (before.shielded && after && !after.shielded)) {
+        const diff = before.hp - afterHp;
+        if (afterHp === 0 && before.faction === 'ENEMY') kills++;
+        secondaryHits.push(
+          `${before.name}: ${
+            afterHp === 0
+              ? 'Dismantled'
+              : before.shielded && !after?.shielded
+              ? 'Shield Broken'
+              : `-${diff} HP (${afterHp}/${before.maxHp})`
+          }`
+        );
+      }
+    }
+    for (const row of tilesIn) {
+      for (const tb of row) {
+        if (tb.terrain === 'BEACON' && (tb.beaconHp ?? 0) > 0) {
+          const ta = res.tiles[tb.y]?.[tb.x];
+          const hpA = ta?.beaconHp ?? 0;
+          if (hpA < (tb.beaconHp ?? 0)) {
+            secondaryHits.push(
+              `Beacon ${String.fromCharCode(65 + tb.x)}${tb.y + 1}: ${
+                hpA === 0 ? 'Shattered!' : `-${(tb.beaconHp ?? 0) - hpA} HP`
+              }`
+            );
+          }
+        }
+      }
+    }
+    return {
+      x: targetX,
+      y: targetY,
+      kind: 'POD',
+      title: `${ability.name} → Volatile Pod`,
+      headline: kills > 0 ? `Chain Blast · ${kills} Lethal` : 'Chain Blast (+2 AoE + Push)',
+      isLethal: kills > 0,
+      lethalCount: kills,
+      effects: ['Detonates + pattern (2 armor-piercing dmg + 1-tile push)'],
+      secondaryHits,
+    };
+  }
+
+  if (tileBefore.terrain === 'BEACON' && (tileBefore.beaconHp ?? 0) > 0) {
+    const beforeHp = tileBefore.beaconHp ?? 4;
+    const afterTile = res.tiles[targetY]?.[targetX];
+    const afterHp = afterTile?.terrain === 'BEACON' ? afterTile.beaconHp ?? 0 : 0;
+    const dmg = Math.max(0, beforeHp - afterHp);
+    return {
+      x: targetX,
+      y: targetY,
+      kind: 'BEACON',
+      title: `${ability.name} → Relay Beacon`,
+      headline: afterHp === 0 ? `Shattered! (-${dmg} dmg)` : `Beacon HP ${beforeHp} → ${afterHp}`,
+      isLethal: afterHp === 0,
+      lethalCount: afterHp === 0 ? 1 : 0,
+      effects: [`Direct Beacon damage: -${dmg}`],
+      secondaryHits: [],
+    };
+  }
+
+  const targetBefore = getUnitAt(unitsIn, targetX, targetY);
+  if (!targetBefore) return null;
+
+  const afterTarget = res.units.find((u) => u.id === targetBefore.id);
+  const afterHp = afterTarget ? afterTarget.hp : 0;
+  const totalLost = targetBefore.hp - afterHp;
+
+  const terrainArmor = tileBefore.terrain === 'BLOSSOM' ? 1 : 0;
+  const markBonus = targetBefore.marked ? 1 : 0;
+  const ignoreArmor = ability.id === 'prism-bolt' || Boolean(ability.ignoreArmor);
+  const effectiveArmor = ignoreArmor ? 0 : targetBefore.armor + terrainArmor;
+  const strikeDmg = Math.max(1, ability.damage + markBonus - effectiveArmor);
+
+  const effects: string[] = [];
+  if (targetBefore.shielded && afterTarget && !afterTarget.shielded) {
+    effects.push('Breaks Shield (absorbs initial strike)');
+  } else {
+    const mods: string[] = [];
+    if (markBonus > 0) mods.push('Marked +1');
+    if (ignoreArmor && targetBefore.armor + terrainArmor > 0) mods.push('Armor-Pierce');
+    else if (effectiveArmor > 0) mods.push(`Armor -${effectiveArmor}`);
+    effects.push(
+      `Strike: -${strikeDmg} dmg${mods.length > 0 ? ` (${mods.join(', ')})` : ''}`
+    );
+  }
+
+  let chasmKill = false;
+  for (const p of res.popups) {
+    if (p.text === 'Chasm Fall!') {
+      chasmKill = true;
+      effects.push('Chasm Fall: Instant Kill');
+    } else if (p.text.startsWith('Monolith Smash')) {
+      effects.push('Monolith Collision: +2 dmg');
+    } else if (p.text === 'Wall Slam -1') {
+      effects.push('Arena Edge Slam: +1 dmg');
+    } else if (p.text === 'Beacon Slam -1') {
+      effects.push('Beacon Collision: +1 dmg (chips Beacon)');
+    } else if (p.text === 'Plinth Slam -1') {
+      effects.push('Plinth Collision: +1 dmg');
+    } else if (p.text === 'Pod Blast!') {
+      effects.push('Volatile Pod Chain Blast: +2 dmg AoE');
+    } else if (p.text === 'Ember Mine -3!') {
+      effects.push('Triggers Ember Mine: -3 dmg + Mark');
+    } else if (p.text.startsWith('Snared')) {
+      effects.push('Triggers Sunpetal Snare: -1 dmg + Halted');
+    } else if (p.text === 'Storm -2!') {
+      effects.push('Slammed into Storm Ring: -2 dmg');
+    }
+  }
+
+  if (
+    afterTarget &&
+    (afterTarget.x !== targetBefore.x || afterTarget.y !== targetBefore.y)
+  ) {
+    const destLabel = `${String.fromCharCode(65 + afterTarget.x)}${afterTarget.y + 1}`;
+    const verb = ability.pullDistance ? 'Pulled' : 'Pushed';
+    effects.push(`${verb} → ${destLabel}`);
+  }
+
+  if (targetBefore.intent) {
+    if (afterHp === 0) {
+      effects.push('Cancels telegraphed attack');
+    } else if (!afterTarget?.intent) {
+      effects.push('Rooted — cancels telegraphed attack');
+    } else if (
+      afterTarget.intent.targetX !== targetBefore.intent.targetX ||
+      afterTarget.intent.targetY !== targetBefore.intent.targetY
+    ) {
+      const aimLabel = `${String.fromCharCode(65 + afterTarget.intent.targetX)}${
+        afterTarget.intent.targetY + 1
+      }`;
+      effects.push(`Shifts enemy aim → ${aimLabel}`);
+    }
+  }
+
+  const secondaryHits: string[] = [];
+  let kills = afterHp === 0 && targetBefore.faction === 'ENEMY' ? 1 : 0;
+
+  for (const before of unitsIn) {
+    if (before.hp <= 0 || before.id === targetBefore.id) continue;
+    const after = res.units.find((u) => u.id === before.id);
+    const bAfterHp = after ? after.hp : 0;
+    if (bAfterHp < before.hp || (before.shielded && after && !after.shielded)) {
+      if (bAfterHp === 0 && before.faction === 'ENEMY') kills++;
+      secondaryHits.push(
+        `${before.name}: ${
+          bAfterHp === 0
+            ? 'Dismantled!'
+            : before.shielded && !after?.shielded
+            ? 'Shield Broken'
+            : `-${before.hp - bAfterHp} HP (${bAfterHp}/${before.maxHp})`
+        }`
+      );
+    }
+  }
+
+  const headline = chasmKill
+    ? `Chasm Kill (${targetBefore.hp} → 0 HP)`
+    : afterHp === 0
+    ? `Dismantled! -${totalLost} dmg (${targetBefore.hp} → 0 HP)`
+    : targetBefore.shielded && !afterTarget?.shielded && totalLost === 0
+    ? 'Shield Broken'
+    : `-${totalLost} dmg (${targetBefore.hp} → ${afterHp} HP)`;
+
+  return {
+    x: targetX,
+    y: targetY,
+    kind: 'ATTACK',
+    title: `${ability.name} → ${targetBefore.name}`,
+    headline,
+    isLethal: kills > 0,
+    lethalCount: kills,
+    effects,
+    secondaryHits,
+  };
+}
+
+export interface MoveStrikeTargetPreview {
+  x: number;
+  y: number;
+  targetName: string;
+  kind: AbilityHoverPreview['kind'];
+  headline: string;
+  isLethal: boolean;
+  hasCollision: boolean;
+}
+
+export interface MoveTilePreview {
+  moveX: number;
+  moveY: number;
+  abilityName: string;
+  tileNotes: string[];
+  targets: MoveStrikeTargetPreview[];
+  bestTarget?: MoveStrikeTargetPreview;
+}
+
+export function previewMoveAndStrikeOptions(
+  moverId: string,
+  moveX: number,
+  moveY: number,
+  preferredAbility: AbilitySpec | null,
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  ep: number,
+  turn = 1,
+  mutatorId?: SectorMutatorId
+): MoveTilePreview | null {
+  const mover = unitsIn.find((u) => u.id === moverId && u.hp > 0);
+  const destTile = tilesIn[moveY]?.[moveX];
+  if (!mover || !destTile) return null;
+
+  const tileNotes: string[] = [];
+  if (destTile.terrain === 'BLOSSOM') {
+    tileNotes.push(
+      mutatorId === 'BLOOM_SPORE_SURGE'
+        ? 'Blossom: +1 Armor & +2 HP / turn'
+        : 'Blossom: +1 Armor & +1 HP / turn'
+    );
+  } else if (destTile.terrain === 'CONDUIT') {
+    tileNotes.push(
+      mutatorId === 'OVERCHARGED_CONDUITS'
+        ? 'Conduit: +2 EP / turn'
+        : 'Conduit: +1 EP / turn'
+    );
+  }
+  if (destTile.hasFlag && !mover.carryingFlag) {
+    tileNotes.push('Seizes Vault Core!');
+  }
+  if (destTile.terrain === 'EXTRACT_ZONE' && mover.carryingFlag) {
+    tileNotes.push('Extracts Core — Instant Victory!');
+  }
+  if (isZoneTerrain(destTile.terrain) && destTile.zoneOwner !== 'PLAYER') {
+    const letter =
+      destTile.terrain === 'ZONE_A'
+        ? 'A'
+        : destTile.terrain === 'ZONE_B'
+        ? 'B'
+        : 'C';
+    tileNotes.push(`Claims Zone ${letter}`);
+  }
+  if (destTile.trap === 'EMBER_MINE') {
+    tileNotes.push('Warning: Armed Ember Mine (-3 dmg)');
+  } else if (destTile.trap === 'ROOT_SNARE') {
+    tileNotes.push('Warning: Armed Sunpetal Snare (Roots)');
+  }
+  if (destTile.stormState === 'ACTIVE') {
+    tileNotes.push('Hazard: Active Storm (-2 dmg)');
+  } else if (destTile.stormState === 'WARNING') {
+    tileNotes.push('Caution: Storm closes next turn');
+  }
+  if (destTile.hazardWarning === 'RIFT_OPEN') {
+    tileNotes.push('Mutator: Opens into Chasm next turn');
+  } else if (destTile.hazardWarning === 'ASH_SQUALL') {
+    tileNotes.push('Mutator: Ash Squall next turn (-1 · West)');
+  } else if (destTile.hazardWarning === 'CONDUIT_SURGE') {
+    tileNotes.push('Mutator: Arc Surge next turn (-1 · Push)');
+  } else if (destTile.hazardWarning === 'SPORE_POD') {
+    tileNotes.push('Mutator: Sprouts Volatile Pod next turn');
+  }
+
+  const chosenAbility =
+    !mover.hasActed &&
+    (preferredAbility && ep >= preferredAbility.epCost
+      ? preferredAbility
+      : mover.abilities.find((ab) => ep >= ab.epCost) ?? null);
+
+  if (!chosenAbility || chosenAbility.placeTrap || chosenAbility.healAmount) {
+    return {
+      moveX,
+      moveY,
+      abilityName: chosenAbility ? chosenAbility.name : 'Move Only',
+      tileNotes,
+      targets: [],
+    };
+  }
+
+  const virtualUnits = unitsIn.map((u) =>
+    u.id === mover.id ? { ...u, x: moveX, y: moveY, hasActed: false } : { ...u }
+  );
+  const virtualMover = virtualUnits.find((u) => u.id === mover.id)!;
+  const targetCoords = getTargetableTiles(
+    virtualMover,
+    chosenAbility,
+    tilesIn,
+    virtualUnits,
+    mutatorId
+  );
+
+  const targets: MoveStrikeTargetPreview[] = [];
+  for (const coord of targetCoords) {
+    const preview = previewPlayerAbilityHover(
+      mover.id,
+      chosenAbility,
+      coord.x,
+      coord.y,
+      virtualUnits,
+      tilesIn,
+      turn
+    );
+    if (!preview) continue;
+    const occ = getUnitAt(virtualUnits, coord.x, coord.y);
+    const targetName =
+      occ?.name ??
+      (tilesIn[coord.y]?.[coord.x]?.terrain === 'VOLATILE_POD'
+        ? 'Volatile Pod'
+        : tilesIn[coord.y]?.[coord.x]?.terrain === 'BEACON'
+        ? 'Relay Beacon'
+        : `${String.fromCharCode(65 + coord.x)}${coord.y + 1}`);
+
+    const hasCollision = preview.effects.some(
+      (eff) =>
+        eff.includes('Collision') ||
+        eff.includes('Slam') ||
+        eff.includes('Chasm') ||
+        eff.includes('Ember Mine') ||
+        eff.includes('Snare') ||
+        eff.includes('Storm') ||
+        eff.includes('Pod')
+    );
+    targets.push({
+      x: coord.x,
+      y: coord.y,
+      targetName,
+      kind: preview.kind,
+      headline: preview.headline,
+      isLethal: preview.isLethal,
+      hasCollision,
+    });
+  }
+
+  targets.sort((a, b) => {
+    if (a.isLethal !== b.isLethal) return a.isLethal ? -1 : 1;
+    if (a.hasCollision !== b.hasCollision) return a.hasCollision ? -1 : 1;
+    return 0;
+  });
+
+  return {
+    moveX,
+    moveY,
+    abilityName: chosenAbility.name,
+    tileNotes,
+    targets,
+    bestTarget: targets[0],
+  };
+}
+
+export interface BoardComboHighlight {
+  x: number;
+  y: number;
+  hazardX?: number;
+  hazardY?: number;
+  kind: 'LETHAL' | 'COLLISION' | 'POD' | 'MARKED';
+  badge: string;
+  summary: string;
+}
+
+export function findBoardComboHighlights(
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  selectedUnitId: string | null,
+  ep: number,
+  mutatorId?: SectorMutatorId
+): BoardComboHighlight[] {
+  const readyPlayers = unitsIn.filter(
+    (u) => u.faction === 'PLAYER' && u.hp > 0 && !u.hasActed
+  );
+  if (readyPlayers.length === 0) return [];
+
+  // Order selected unit first so its combos take visual precedence
+  const orderedPlayers = [...readyPlayers].sort((a, b) =>
+    a.id === selectedUnitId ? -1 : b.id === selectedUnitId ? 1 : 0
+  );
+
+  const byCoord = new Map<string, BoardComboHighlight>();
+  const rank = (kind: BoardComboHighlight['kind']) =>
+    kind === 'LETHAL' ? 4 : kind === 'POD' ? 3 : kind === 'COLLISION' ? 2 : 1;
+
+  const setCandidate = (cand: BoardComboHighlight) => {
+    const key = `${cand.x},${cand.y}`;
+    const existing = byCoord.get(key);
+    if (!existing || rank(cand.kind) > rank(existing.kind)) {
+      byCoord.set(key, cand);
+    }
+  };
+
+  for (const player of orderedPlayers) {
+    const positions = [
+      { x: player.x, y: player.y },
+      ...(!player.hasMoved && !player.rooted
+        ? getReachableTiles(player, tilesIn, unitsIn)
+        : []),
+    ];
+
+    for (const ab of player.abilities) {
+      if (ab.epCost > ep || ab.placeTrap || ab.healAmount) continue;
+      const effMax = getEffectiveAbilityRange(ab.maxRange, mutatorId);
+
+      // 1. Check enemies for collision / chasm / trap / marked synergies
+      for (const enemy of unitsIn) {
+        if (enemy.faction !== 'ENEMY' || enemy.hp <= 0) continue;
+
+        let canReach = false;
+        let sampleOrigin: GridCoord | null = null;
+        for (const pos of positions) {
+          const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
+          if (d >= ab.minRange && d <= effMax) {
+            canReach = true;
+            sampleOrigin = pos;
+            break;
+          }
+        }
+        if (!canReach || !sampleOrigin) continue;
+
+        if ((ab.pushDistance ?? 0) > 0 || (ab.pullDistance ?? 0) > 0) {
+          const isPull = (ab.pullDistance ?? 0) > 0 && ab.pushDistance === 0;
+          const dist = isPull ? ab.pullDistance ?? 1 : ab.pushDistance;
+          for (const pos of positions) {
+            const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
+            if (d < ab.minRange || d > effMax) continue;
+            const vec = isPull
+              ? computePullVector(pos.x, pos.y, enemy.x, enemy.y)
+              : computePushVector(pos.x, pos.y, enemy.x, enemy.y);
+            const pushRes = previewPush(enemy, vec.x, vec.y, dist, tilesIn, unitsIn);
+            const destTile = tilesIn[pushRes.finalY]?.[pushRes.finalX];
+
+            if (pushRes.instantKill) {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: pushRes.collisionCoord?.x,
+                hazardY: pushRes.collisionCoord?.y,
+                kind: 'LETHAL',
+                badge: 'CHASM',
+                summary: `${player.name} (${ab.name}) drops ${enemy.name} into Chasm`,
+              });
+              break;
+            }
+            if (pushRes.collisionType === 'VOLATILE_POD') {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: pushRes.collisionCoord?.x,
+                hazardY: pushRes.collisionCoord?.y,
+                kind: 'POD',
+                badge: 'POD SLAM',
+                summary: `${player.name} slams ${enemy.name} into Volatile Pod`,
+              });
+              break;
+            }
+            if (destTile?.trap === 'EMBER_MINE') {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: destTile.x,
+                hazardY: destTile.y,
+                kind: 'COLLISION',
+                badge: 'MINE +3',
+                summary: `${player.name} shoves ${enemy.name} onto Ember Mine`,
+              });
+              break;
+            }
+            if (destTile?.trap === 'ROOT_SNARE') {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: destTile.x,
+                hazardY: destTile.y,
+                kind: 'COLLISION',
+                badge: 'SNARE',
+                summary: `${player.name} shoves ${enemy.name} into Sunpetal Snare`,
+              });
+              break;
+            }
+            if (
+              pushRes.collisionType === 'MONOLITH' ||
+              pushRes.collisionType === 'UNIT' ||
+              pushRes.collisionType === 'BEACON'
+            ) {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: pushRes.collisionCoord?.x,
+                hazardY: pushRes.collisionCoord?.y,
+                kind: 'COLLISION',
+                badge:
+                  pushRes.collisionType === 'MONOLITH'
+                    ? 'WALL +2'
+                    : pushRes.collisionType === 'BEACON'
+                    ? 'BEACON'
+                    : 'BUMP +1',
+                summary: `${player.name} lines up ${ab.name} collision`,
+              });
+              break;
+            }
+            if (destTile?.stormState === 'ACTIVE' || destTile?.hazardWarning) {
+              setCandidate({
+                x: enemy.x,
+                y: enemy.y,
+                hazardX: destTile.x,
+                hazardY: destTile.y,
+                kind: 'COLLISION',
+                badge: destTile.stormState === 'ACTIVE' ? 'STORM' : 'HAZARD',
+                summary: `${player.name} knocks ${enemy.name} into hazard zone`,
+              });
+              break;
+            }
+          }
+        }
+
+        if (enemy.marked) {
+          setCandidate({
+            x: enemy.x,
+            y: enemy.y,
+            kind: 'MARKED',
+            badge: 'MARK +1',
+            summary: `${enemy.name} is Marked (+1 dmg on ${player.name}'s ${ab.name})`,
+          });
+        }
+      }
+
+      // 2. Check Volatile Pods next to enemies or Beacons
+      for (let py = 0; py < GRID_ROWS; py++) {
+        for (let px = 0; px < GRID_COLS; px++) {
+          if (tilesIn[py]?.[px]?.terrain !== 'VOLATILE_POD') continue;
+          const reachableByPlayer = positions.some((pos) => {
+            const d = manhattan(pos.x, pos.y, px, py);
+            return d >= ab.minRange && d <= effMax;
+          });
+          if (!reachableByPlayer) continue;
+
+          const dirs = [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ];
+          let blastTargets = 0;
+          for (const [dx, dy] of dirs) {
+            const ax = px + dx;
+            const ay = py + dy;
+            if (!inBounds(ax, ay)) continue;
+            const occ = getUnitAt(unitsIn, ax, ay);
+            if (occ && occ.faction === 'ENEMY') blastTargets++;
+            if (tilesIn[ay][ax].terrain === 'BEACON' && (tilesIn[ay][ax].beaconHp ?? 0) > 0) {
+              blastTargets++;
+            }
+          }
+          if (blastTargets >= 1) {
+            setCandidate({
+              x: px,
+              y: py,
+              kind: 'POD',
+              badge: blastTargets > 1 ? `POD ×${blastTargets}` : 'POD HIT',
+              summary: `Detonate Pod to blast ${blastTargets} adjacent target${blastTargets > 1 ? 's' : ''}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return Array.from(byCoord.values());
+}
+
+export function resolveMutatorTurnShift(
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  mutatorId: SectorMutatorId | undefined,
+  nextTurn: number,
+  seed: number
+): {
+  units: Unit[];
+  tiles: Tile[][];
+  popups: FloatingPopup[];
+  events: CombatEvent[];
+  banterCues: BanterCue[];
+  bonusEp: number;
+  enemyKills: number;
+} {
+  const units = unitsIn.map((u) => ({ ...u }));
+  const tiles = tilesIn.map((row) => row.map((t) => ({ ...t })));
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+  const banterCues: BanterCue[] = [];
+  let bonusEp = 0;
+  let enemyKills = 0;
+
+  if (!mutatorId) {
+    return { units, tiles, popups, events, banterCues, bonusEp, enemyKills };
+  }
+
+  // On odd turns (Turn 3, 5): seal old temporary rifts from SHIFTING_RIFT_TILES and telegraph next wave
+  if (nextTurn % 2 === 1) {
+    if (mutatorId === 'SHIFTING_RIFT_TILES') {
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const t = tiles[y]?.[x];
+          if (t && t.tempRiftOpened && t.terrain === 'CHASM') {
+            t.terrain = 'PLAIN';
+            t.tempRiftOpened = false;
+          }
+        }
+      }
+    }
+    telegraphMutatorHazards(tiles, mutatorId, nextTurn, seed);
+    return { units, tiles, popups, events, banterCues, bonusEp, enemyKills };
+  }
+
+  // Even turns (Turn 2, 4, ...): Trigger warned hazards!
+  if (mutatorId === 'SOLAR_FLARE') {
+    bonusEp += 1;
+    events.push({
+      id: makeId('evt'),
+      turn: nextTurn,
+      text: `Solar Flare Turn ${nextTurn}: Squad gained +1 Bonus EP! Open Plain stone scorches exposed units (-1 HP).`,
+      tone: 'objective',
+    });
+    for (const u of units) {
+      if (u.hp <= 0) continue;
+      const t = tiles[u.y]?.[u.x];
+      if (t && t.terrain === 'PLAIN') {
+        if (u.shielded) {
+          u.shielded = false;
+          popups.push({ id: makeId('pop'), x: u.x, y: u.y, text: 'Flare! Shield', tone: 'shield' });
+        } else {
+          u.hp = Math.max(0, u.hp - 1);
+          popups.push({ id: makeId('pop'), x: u.x, y: u.y, text: 'Flare -1', tone: 'damage' });
+          if (u.hp === 0) {
+            if (u.faction === 'ENEMY') enemyKills++;
+            u.intent = null;
+            handleCarrierDroppedFlag(u, tiles, popups, events, nextTurn);
+          } else {
+            banterCues.push({ unitId: u.id, x: u.x, y: u.y, trigger: 'TAKING_DAMAGE' });
+          }
+        }
+      }
+    }
+  } else if (mutatorId === 'SHIFTING_RIFT_TILES') {
+    const dirs = [
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 0],
+    ];
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const t = tiles[y]?.[x];
+        if (!t || t.hazardWarning !== 'RIFT_OPEN') continue;
+        t.hazardWarning = undefined;
+        t.terrain = 'CHASM';
+        t.tempRiftOpened = true;
+        t.trap = undefined;
+        t.trapOwner = undefined;
+        popups.push({ id: makeId('pop'), x, y, text: 'Rift Opens!', tone: 'destroy' });
+
+        const occ = getUnitAt(units, x, y);
+        if (occ) {
+          let safeNeighbor: GridCoord | null = null;
+          for (const [dx, dy] of dirs) {
+            const nx = x + dx;
+            const ny = y + dy;
+            if (
+              inBounds(nx, ny) &&
+              isWalkableTerrain(tiles[ny][nx].terrain) &&
+              !getUnitAt(units, nx, ny)
+            ) {
+              safeNeighbor = { x: nx, y: ny };
+              break;
+            }
+          }
+          if (safeNeighbor) {
+            occ.x = safeNeighbor.x;
+            occ.y = safeNeighbor.y;
+            occ.hp = Math.max(0, occ.hp - 2);
+            popups.push({
+              id: makeId('pop'),
+              x: occ.x,
+              y: occ.y,
+              text: 'Rift Shock -2',
+              tone: 'damage',
+            });
+          } else {
+            occ.hp = 0;
+            popups.push({ id: makeId('pop'), x, y, text: 'Rift Fall!', tone: 'destroy' });
+          }
+          if (occ.hp === 0) {
+            if (occ.faction === 'ENEMY') enemyKills++;
+            occ.intent = null;
+            handleCarrierDroppedFlag(occ, tiles, popups, events, nextTurn);
+          }
+        }
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn: nextTurn,
+      text: `Shifting Rift Tiles split open across warned fissures!`,
+      tone: 'objective',
+    });
+  } else if (mutatorId === 'BLOOM_SPORE_SURGE') {
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const t = tiles[y]?.[x];
+        if (!t || t.hazardWarning !== 'SPORE_POD') continue;
+        t.hazardWarning = undefined;
+        const occ = getUnitAt(units, x, y);
+        if (!occ && isWalkableTerrain(t.terrain) && !t.hasFlag) {
+          t.terrain = 'VOLATILE_POD';
+          t.trap = undefined;
+          popups.push({ id: makeId('pop'), x, y, text: 'Spore Pod!', tone: 'push' });
+        } else if (occ) {
+          t.terrain = 'BLOSSOM';
+          popups.push({ id: makeId('pop'), x, y, text: 'Spore Bloom!', tone: 'heal' });
+        }
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn: nextTurn,
+      text: `Bloom Spore Surge sprouted fresh Volatile Pods across the arena!`,
+      tone: 'objective',
+    });
+  } else if (mutatorId === 'ASH_WINDS') {
+    const triggeredUnits = units.filter(
+      (u) => u.hp > 0 && tiles[u.y]?.[u.x]?.hazardWarning === 'ASH_SQUALL'
+    );
+    for (const u of triggeredUnits) {
+      if (u.hp <= 0) continue;
+      if (u.shielded) {
+        u.shielded = false;
+        popups.push({ id: makeId('pop'), x: u.x, y: u.y, text: 'Squall! Shield', tone: 'shield' });
+      } else {
+        u.hp = Math.max(0, u.hp - 1);
+        popups.push({ id: makeId('pop'), x: u.x, y: u.y, text: 'Squall -1', tone: 'damage' });
+      }
+      if (u.hp > 0) {
+        const pushRes = previewPush(u, -1, 0, 1, tiles, units);
+        u.x = pushRes.finalX;
+        u.y = pushRes.finalY;
+        if (pushRes.instantKill) {
+          u.hp = 0;
+          popups.push({ id: makeId('pop'), x: u.x, y: u.y, text: 'Gale Chasm!', tone: 'destroy' });
+        }
+      }
+      if (u.hp === 0) {
+        if (u.faction === 'ENEMY') enemyKills++;
+        u.intent = null;
+        handleCarrierDroppedFlag(u, tiles, popups, events, nextTurn);
+      }
+    }
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        if (tiles[y]?.[x]?.hazardWarning === 'ASH_SQUALL') {
+          tiles[y][x].hazardWarning = undefined;
+        }
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn: nextTurn,
+      text: `Ash Winds swept warned lanes (-1 dmg + pushed West)!`,
+      tone: 'objective',
+    });
+  } else if (mutatorId === 'OVERCHARGED_CONDUITS') {
+    const conduits: GridCoord[] = [];
+    for (let y = 0; y < GRID_ROWS; y++) {
+      for (let x = 0; x < GRID_COLS; x++) {
+        const t = tiles[y]?.[x];
+        if (t?.terrain === 'CONDUIT') conduits.push({ x, y });
+        if (t?.hazardWarning === 'CONDUIT_SURGE') t.hazardWarning = undefined;
+      }
+    }
+    for (const c of conduits) {
+      const dirs = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dy] of dirs) {
+        const tx = c.x + dx;
+        const ty = c.y + dy;
+        const occ = getUnitAt(units, tx, ty);
+        if (!occ || occ.hp <= 0) continue;
+        if (occ.shielded) {
+          occ.shielded = false;
+          popups.push({ id: makeId('pop'), x: tx, y: ty, text: 'Arc! Shield', tone: 'shield' });
+        } else {
+          occ.hp = Math.max(0, occ.hp - 1);
+          popups.push({ id: makeId('pop'), x: tx, y: ty, text: 'Arc Surge -1', tone: 'push' });
+          if (occ.hp > 0) {
+            const pushRes = previewPush(occ, dx, dy, 1, tiles, units);
+            occ.x = pushRes.finalX;
+            occ.y = pushRes.finalY;
+            if (pushRes.instantKill) occ.hp = 0;
+          }
+          if (occ.hp === 0) {
+            if (occ.faction === 'ENEMY') enemyKills++;
+            occ.intent = null;
+            handleCarrierDroppedFlag(occ, tiles, popups, events, nextTurn);
+          }
+        }
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn: nextTurn,
+      text: `Overcharged Conduits discharged a 1-tile Arc Surge (-1 dmg + push)!`,
+      tone: 'objective',
+    });
+  }
+
+  return {
+    units: units.filter((u) => u.hp > 0),
+    tiles,
+    popups,
+    events,
+    banterCues,
+    bonusEp,
+    enemyKills,
+  };
+}
+
 export function computeBossSplashCoords(
   attackerX: number,
   attackerY: number,
@@ -1966,7 +2964,8 @@ export function moveAndTelegraphEnemies(
   trapPopupsOut?: FloatingPopup[],
   trapEventsOut?: CombatEvent[],
   trapBanterOut?: BanterCue[],
-  operationType: OperationType = 'DEFENSE'
+  operationType: OperationType = 'DEFENSE',
+  mutatorId?: SectorMutatorId
 ): Unit[] {
   const units = unitsIn.map((u) => ({ ...u, rooted: false }));
 
@@ -1993,6 +2992,7 @@ export function moveAndTelegraphEnemies(
     if (enemy.faction !== 'ENEMY' || enemy.hp <= 0) continue;
 
     const ability = enemy.abilities[0];
+    const effAbilityMaxRange = getEffectiveAbilityRange(ability.maxRange, mutatorId);
     const playerUnits = units.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
     const playerTargets = playerUnits.map((u) => ({
       x: u.x,
@@ -2038,8 +3038,10 @@ export function moveAndTelegraphEnemies(
       const stormPenalty =
         posTile?.stormState === 'ACTIVE'
           ? -95
-          : posTile?.stormState === 'WARNING'
+          : posTile?.stormState === 'WARNING' || posTile?.hazardWarning === 'RIFT_OPEN'
           ? -22
+          : posTile?.hazardWarning
+          ? -12
           : 0;
       const zoneBonus =
         operationType === 'ZONE_CONTROL' && posTile && isZoneTerrain(posTile.terrain)
@@ -2057,7 +3059,7 @@ export function moveAndTelegraphEnemies(
         99
       );
       const retreatBonus =
-        isArtilleryRetreater && ability.maxRange >= 2
+        isArtilleryRetreater && effAbilityMaxRange >= 2
           ? minPlayerDist >= 2
             ? 25
             : -40
@@ -2066,7 +3068,7 @@ export function moveAndTelegraphEnemies(
       // Check if any target is in attack range from pos
       for (const tgt of allTargets) {
         const dist = manhattan(pos.x, pos.y, tgt.x, tgt.y);
-        if (dist >= ability.minRange && dist <= ability.maxRange) {
+        if (dist >= ability.minRange && dist <= effAbilityMaxRange) {
           const score =
             100 * tgt.priority +
             retreatBonus +

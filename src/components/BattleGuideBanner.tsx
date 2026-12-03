@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
-import { ChevronRight, X, Target, Swords, Crown } from 'lucide-react';
-import { BattleStoryBeat, OperationType, TrainingDrillSpec, UnitClass } from '../types/game';
+import { ChevronRight, X, Target, Swords, Crown, Wind } from 'lucide-react';
+import {
+  BattleStoryBeat,
+  OperationType,
+  SectorMutatorId,
+  TrainingDrillSpec,
+  UnitClass,
+} from '../types/game';
 import { UNIT_PORTRAITS, getStorySpeakerPortrait } from '../data/portraits';
+import { SECTOR_MUTATORS } from '../data/mutators';
 import { UnitSprite } from './UnitSprite';
 
 interface DialogueStep {
@@ -18,6 +25,7 @@ interface BattleGuideBannerProps {
   onDismissStoryBeat?: () => void;
   isBossEncounter?: boolean;
   operationType?: OperationType;
+  mutatorId?: SectorMutatorId;
   turn: number;
   totalTurns: number;
   shrinesRemaining: number;
@@ -180,6 +188,7 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
   onDismissStoryBeat,
   isBossEncounter = false,
   operationType = 'DEFENSE',
+  mutatorId,
   turn,
   totalTurns,
   shrinesRemaining,
@@ -323,6 +332,35 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Active Sector Mutator & Multi-Turn Weather Shift Bar */}
+      {mutatorId && !activeDrill && (() => {
+        const spec = SECTOR_MUTATORS[mutatorId];
+        const phaseStatus = isPrebase
+          ? `${spec.weatherCycleLabel} · Turn 1 warnings shown on board`
+          : turn % 2 === 1
+          ? 'Telegraph Active -> Weather Shift Fires Start of Next Turn'
+          : 'Weather Shift Triggered This Turn';
+        return (
+          <div className="bg-[#faf6f0] border border-slate-300 rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Wind
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: spec.accentColor }}
+              />
+              <span className="font-bold whitespace-nowrap" style={{ color: spec.accentColor }}>
+                Sector Condition · {spec.name} ({spec.shortTag})
+              </span>
+              <span className="text-slate-600 hidden md:inline truncate">
+                — {spec.staticRule}
+              </span>
+            </div>
+            <div className="font-mono text-[11px] font-semibold text-slate-700 whitespace-nowrap">
+              {phaseStatus}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Scripted In-Battle Story & Boss Event Strip */}
       {!isPrebase && activeStoryBeat && (

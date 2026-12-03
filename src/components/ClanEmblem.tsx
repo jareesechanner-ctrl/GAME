@@ -87,5 +87,35 @@ export const ClanEmblem: React.FC<ClanEmblemProps> = ({
           <path d="M16 4 V10 M16 22 V28 M4 16 H10 M22 16 H28" stroke="#b91c1c" strokeWidth="2" />
         </svg>
       );
+
+    case 'ROOTWRIGHT_GUILD':
+      // Moss green & amber crystal root hammer crest
+      return (
+        <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="13.5" fill="#14532d" stroke="#84cc16" strokeWidth="2" />
+          <polygon points="16,6 22,15 16,24 10,15" fill="#fbbf24" stroke="#1e293b" strokeWidth="1.4" />
+          <path d="M9 24 C12 20, 20 20, 23 24" stroke="#bef264" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'SUNKEN_LANTERNS':
+      // Slate & glowing amber spark-lantern crest
+      return (
+        <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="24" height="24" rx="6" fill="#1e293b" stroke="#f59e0b" strokeWidth="2" />
+          <rect x="11" y="9" width="10" height="14" rx="2" fill="#ea580c" stroke="#fef3c7" strokeWidth="1.5" />
+          <circle cx="16" cy="16" r="3" fill="#fef08a" />
+        </svg>
+      );
+
+    case 'DRIFT_WEAVERS':
+      // Teal & cream sky-wing crest
+      return (
+        <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+          <circle cx="16" cy="16" r="13.5" fill="#115e59" stroke="#5eead4" strokeWidth="2" />
+          <path d="M6 17 L16 11 L26 17 L16 22 Z" fill="#f8fafc" stroke="#0f172a" strokeWidth="1.4" />
+          <circle cx="16" cy="16" r="2.6" fill="#0d9488" />
+        </svg>
+      );
   }
 };
