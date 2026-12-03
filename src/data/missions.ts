@@ -1,0 +1,947 @@
+import {
+  AbilitySpec,
+  BossId,
+  ClanId,
+  CompanionRecord,
+  Difficulty,
+  EnemyUnitClass,
+  MissionConfig,
+  PlayerUnitClass,
+  Unit,
+  VoiceVariant,
+} from '../types/game';
+import { BOND_PERK_TRACK } from './campaign';
+
+let unitCounter = 1;
+
+export function createPlayerUnit(
+  unitClass: PlayerUnitClass,
+  x: number,
+  y: number
+): Unit {
+  const id = `player-${unitClass.toLowerCase()}-${unitCounter++}`;
+
+  if (unitClass === 'AILURUS') {
+    return {
+      id,
+      name: 'Ailurus Strider',
+      pilotName: 'Kael (Outrider)',
+      unitClass: 'AILURUS',
+      faction: 'PLAYER',
+      x,
+      y,
+      hp: 8,
+      maxHp: 8,
+      armor: 1,
+      moveRange: 4,
+      hasMoved: false,
+      hasActed: false,
+      abilities: [
+        {
+          id: 'ram-strike',
+          name: 'Kinetic Ram',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 1,
+          damage: 2,
+          pushDistance: 1,
+          description: 'Strikes an adjacent foe for 2 dmg and pushes them 1 tile back.',
+        },
+        {
+          id: 'shard-volley',
+          name: 'Shard Volley',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 3,
+          damage: 2,
+          pushDistance: 1,
+          lineOfSightRequired: false,
+          description: 'Launches prism shards up to 3 tiles, dealing 2 dmg and pushing 1 tile.',
+        },
+        {
+          id: 'ember-charge',
+          name: 'Ember Charge',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 2,
+          damage: 0,
+          pushDistance: 0,
+          placeTrap: 'EMBER_MINE',
+          description:
+            'Plants an Ember Mine on an open tile (rng 1-2). Detonates for 3 armor-piercing dmg + Mark.',
+        },
+      ],
+    };
+  }
+
+  if (unitClass === 'LYNX') {
+    return {
+      id,
+      name: 'Lynx Warden',
+      pilotName: 'Sora (Blossom Keeper)',
+      unitClass: 'LYNX',
+      faction: 'PLAYER',
+      x,
+      y,
+      hp: 10,
+      maxHp: 10,
+      armor: 1,
+      moveRange: 3,
+      hasMoved: false,
+      hasActed: false,
+      abilities: [
+        {
+          id: 'aegis-bash',
+          name: 'Aegis Bash',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 1,
+          damage: 2,
+          pushDistance: 2,
+          description: 'Heavy guardian strike dealing 2 dmg and knocking foes 2 tiles away.',
+        },
+        {
+          id: 'sunpetal-mend',
+          name: 'Sunpetal Mend',
+          epCost: 1,
+          minRange: 0,
+          maxRange: 2,
+          damage: 0,
+          pushDistance: 0,
+          healAmount: 3,
+          shieldShrine: true,
+          description: 'Restores 3 HP to an ally construct or grants a Shield to a Sanctuary Plinth.',
+        },
+        {
+          id: 'vine-lure',
+          name: 'Vine Lure',
+          epCost: 1,
+          minRange: 2,
+          maxRange: 3,
+          damage: 1,
+          pushDistance: 0,
+          pullDistance: 1,
+          description:
+            'Whips thorny vines (rng 2-3) for 1 dmg and pulls the foe 1 tile toward Sora.',
+        },
+      ],
+    };
+  }
+
+  return {
+    id,
+    name: 'Kestrel Scout',
+    pilotName: 'Tarin (Spotter)',
+    unitClass: 'KESTREL',
+    faction: 'PLAYER',
+    x,
+    y,
+    hp: 6,
+    maxHp: 6,
+    armor: 0,
+    moveRange: 4,
+    hasMoved: false,
+    hasActed: false,
+    abilities: [
+      {
+        id: 'prism-bolt',
+        name: 'Prism Bolt',
+        epCost: 0,
+        minRange: 2,
+        maxRange: 4,
+        damage: 2,
+        pushDistance: 0,
+        description: 'Long-range precision shot (range 2-4) for 2 dmg. Marks target (+1 next hit).',
+      },
+      {
+        id: 'gale-pulse',
+        name: 'Gale Pulse',
+        epCost: 1,
+        minRange: 1,
+        maxRange: 3,
+        damage: 1,
+        pushDistance: 1,
+        description: 'Fires a concussive pulse up to 3 tiles for 1 dmg and 1-tile knockback.',
+      },
+      {
+        id: 'deploy-snare',
+        name: 'Deploy Snare',
+        epCost: 1,
+        minRange: 1,
+        maxRange: 3,
+        damage: 0,
+        pushDistance: 0,
+        placeTrap: 'ROOT_SNARE',
+        description:
+          'Sets a Sunpetal Snare on an open tile (rng 1-3). Deals 1 dmg, roots foe, and cancels its attack.',
+      },
+    ],
+  };
+}
+
+export const VOICE_EFFECT_LABELS: Record<VoiceVariant, string> = {
+  Standard: 'Balanced resonance (baseline class range & force)',
+  Kinetic: 'Primary strike gains +1 Push Distance',
+  Bulwark: 'Primary strike deals +1 Damage',
+  Spotter: 'Ranged abilities (Range ≥ 2) gain +1 Max Range',
+};
+
+export const ALT_ABILITY_POOL: Record<PlayerUnitClass, Record<0 | 1 | 2, AbilitySpec>> = {
+  AILURUS: {
+    0: {
+      id: 'seismic-charge',
+      name: 'Seismic Charge',
+      epCost: 0,
+      minRange: 1,
+      maxRange: 2,
+      damage: 1,
+      pushDistance: 2,
+      description: 'Dashes forward (rng 1-2) for 1 dmg and launches the foe 2 tiles back.',
+    },
+    1: {
+      id: 'whirlwind-cleave',
+      name: 'Whirlwind Cleave',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 1,
+      damage: 2,
+      pushDistance: 1,
+      aoeAdjacentCaster: true,
+      description: 'Sweeping spin hitting target AND all adjacent foes for 2 dmg + 1-tile knockback.',
+    },
+    2: {
+      id: 'flare-salvo',
+      name: 'Flare Salvo',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 3,
+      damage: 2,
+      pushDistance: 0,
+      ignoreArmor: true,
+      markTarget: true,
+      description: 'Fires an armor-piercing flare (rng 1-3) for 2 dmg and Marks target (+1 next hit).',
+    },
+  },
+  LYNX: {
+    0: {
+      id: 'guardian-lash',
+      name: 'Guardian Lash',
+      epCost: 0,
+      minRange: 1,
+      maxRange: 2,
+      damage: 1,
+      pushDistance: 0,
+      pullDistance: 1,
+      description: 'Hooks an enemy (rng 1-2) for 1 dmg and pulls them 1 tile toward Sora.',
+    },
+    1: {
+      id: 'bastion-aegis',
+      name: 'Bastion Aegis',
+      epCost: 1,
+      minRange: 0,
+      maxRange: 1,
+      damage: 0,
+      pushDistance: 0,
+      healAmount: 1,
+      shieldShrine: true,
+      aoeHealShield: true,
+      description: 'Grants Shield (+1 HP to allies) to target AND all adjacent friendly constructs/plinths.',
+    },
+    2: {
+      id: 'bramble-anchor',
+      name: 'Bramble Anchor',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 2,
+      damage: 0,
+      pushDistance: 0,
+      placeTrap: 'ROOT_SNARE',
+      description: 'Plants a Sunpetal Snare on an open lane (rng 1-2) to root and cancel enemy attacks.',
+    },
+  },
+  KESTREL: {
+    0: {
+      id: 'gale-dart',
+      name: 'Gale Dart',
+      epCost: 0,
+      minRange: 2,
+      maxRange: 3,
+      damage: 1,
+      pushDistance: 1,
+      description: 'Fires a kinetic wind bolt (rng 2-3) for 1 dmg and 1-tile knockback.',
+    },
+    1: {
+      id: 'talon-dive',
+      name: 'Talon Dive',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 2,
+      damage: 3,
+      pushDistance: 0,
+      ignoreArmor: true,
+      description: 'High-velocity diving strike (rng 1-2) dealing 3 armor-piercing damage.',
+    },
+    2: {
+      id: 'deploy-ember',
+      name: 'Deploy Ember Mine',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 3,
+      damage: 0,
+      pushDistance: 0,
+      placeTrap: 'EMBER_MINE',
+      description: 'Drops an Ember Mine from afar (rng 1-3). Detonates for 3 armor-piercing dmg + Mark.',
+    },
+  },
+};
+
+export interface CompanionResolvedPreview {
+  maxHp: number;
+  moveRange: number;
+  armor: number;
+  abilities: AbilitySpec[];
+  defaultAbilities: AbilitySpec[];
+  altAbilities: AbilitySpec[];
+  unlockedPerkLabels: string[];
+  voiceEffect: string;
+}
+
+function applyBonusesToAbility(
+  ab: AbilitySpec,
+  slotIdx: number,
+  voice: VoiceVariant,
+  damageBonus: number,
+  pushBonus: number
+): AbilitySpec {
+  let dmg = ab.damage;
+  let push = ab.pushDistance;
+  let maxRange = ab.maxRange;
+
+  if (slotIdx === 0) {
+    if (dmg > 0) dmg += damageBonus;
+    if (push > 0 || pushBonus > 0) push += pushBonus;
+  }
+
+  if (voice === 'Kinetic' && slotIdx === 0) {
+    push = Math.max(1, push + 1);
+  } else if (voice === 'Bulwark' && slotIdx === 0 && dmg > 0) {
+    dmg += 1;
+  } else if (voice === 'Spotter' && maxRange >= 2) {
+    maxRange += 1;
+  }
+
+  return {
+    ...ab,
+    damage: dmg,
+    pushDistance: push,
+    maxRange,
+  };
+}
+
+export function resolveCompanionPreview(companion: CompanionRecord): CompanionResolvedPreview {
+  const base = createPlayerUnit(companion.unitClass, 0, 0);
+  let hpBonus = 0;
+  let moveBonus = 0;
+  let armorBonus = 0;
+  let damageBonus = 0;
+  let pushBonus = 0;
+  const unlockedPerkLabels: string[] = [];
+
+  for (const perkLevel of BOND_PERK_TRACK) {
+    if (companion.bondLevel < perkLevel.level) continue;
+    const choice = companion.selectedPerks[perkLevel.level];
+    const perk = choice === 'B' ? perkLevel.optionB : perkLevel.optionA;
+    hpBonus += perk.hpBonus ?? 0;
+    moveBonus += perk.moveBonus ?? 0;
+    armorBonus += perk.armorBonus ?? 0;
+    damageBonus += perk.damageBonus ?? 0;
+    pushBonus += perk.pushBonus ?? 0;
+    unlockedPerkLabels.push(`Lv ${perkLevel.level}: ${perk.label} (${perk.effectSummary})`);
+  }
+
+  const maxHp = Math.max(4, companion.baseHp + hpBonus);
+  const moveRange = Math.max(2, companion.baseMove + moveBonus);
+  const armor = Math.max(0, companion.baseArmor + armorBonus);
+
+  const altPool = ALT_ABILITY_POOL[companion.unitClass];
+  const defaultAbilities = base.abilities.map((ab, idx) =>
+    applyBonusesToAbility(ab, idx, companion.voice, damageBonus, pushBonus)
+  );
+  const altAbilities = ([0, 1, 2] as const).map((idx) =>
+    applyBonusesToAbility(altPool[idx], idx, companion.voice, damageBonus, pushBonus)
+  );
+
+  const abilities = ([0, 1, 2] as const).map((idx) =>
+    companion.slotChoices?.[idx] === 'ALT' ? altAbilities[idx] : defaultAbilities[idx]
+  );
+
+  return {
+    maxHp,
+    moveRange,
+    armor,
+    abilities,
+    defaultAbilities,
+    altAbilities,
+    unlockedPerkLabels,
+    voiceEffect: VOICE_EFFECT_LABELS[companion.voice],
+  };
+}
+
+export function createUnitFromCompanion(
+  companion: CompanionRecord,
+  x: number,
+  y: number
+): Unit {
+  const base = createPlayerUnit(companion.unitClass, x, y);
+  const preview = resolveCompanionPreview(companion);
+
+  return {
+    ...base,
+    companionId: companion.id,
+    name: companion.name,
+    pilotName: companion.pilotName,
+    hp: preview.maxHp,
+    maxHp: preview.maxHp,
+    armor: preview.armor,
+    moveRange: preview.moveRange,
+    abilities: preview.abilities,
+    voiceLabel: companion.voice,
+  };
+}
+
+export function createEnemyUnit(
+  unitClass: EnemyUnitClass,
+  x: number,
+  y: number,
+  difficulty: Difficulty,
+  options?: { isWild?: boolean; isPrize?: boolean; isBoss?: boolean; bossId?: BossId; clanId?: ClanId }
+): Unit {
+  const id = `enemy-${unitClass.toLowerCase()}-${unitCounter++}`;
+
+  if (options?.isBoss && options?.bossId) {
+    const vetBonus = difficulty === 'Veteran' ? 2 : 0;
+    if (options.bossId === 'CINDER_ALPHA') {
+      const hp = 14 + vetBonus;
+      return {
+        id,
+        name: 'Varkos · Cinder Alpha',
+        pilotName: 'Act I War-Behemoth',
+        unitClass: 'HOUND',
+        faction: 'ENEMY',
+        x,
+        y,
+        hp,
+        maxHp: hp,
+        armor: 1,
+        moveRange: 3,
+        hasMoved: false,
+        hasActed: false,
+        isBoss: true,
+        bossId: 'CINDER_ALPHA',
+        bossTitle: 'Cinder Pack Alpha',
+        splashPattern: 'LINE_3',
+        clanId: 'CINDER_PACK',
+        abilities: [
+          {
+            id: 'cinder-cleave',
+            name: 'Cinder Cleave',
+            epCost: 0,
+            minRange: 1,
+            maxRange: 1,
+            damage: 3,
+            pushDistance: 1,
+            description: 'Sweeping molten cleave hitting target + flanking splash tiles for 3 dmg & push.',
+          },
+        ],
+      };
+    }
+    if (options.bossId === 'PRISM_ARCHON') {
+      const hp = 13 + vetBonus;
+      return {
+        id,
+        name: 'Aurex · Prism Archon',
+        pilotName: 'Act II Arch-Sentinel',
+        unitClass: 'DRONE',
+        faction: 'ENEMY',
+        x,
+        y,
+        hp,
+        maxHp: hp,
+        armor: 1,
+        moveRange: 3,
+        hasMoved: false,
+        hasActed: false,
+        isBoss: true,
+        bossId: 'PRISM_ARCHON',
+        bossTitle: 'Prism Arch-Sentinel',
+        splashPattern: 'CROSS_4',
+        clanId: 'PRISM_AERIE',
+        abilities: [
+          {
+            id: 'refracted-crossfire',
+            name: 'Refracted Crossfire',
+            epCost: 0,
+            minRange: 2,
+            maxRange: 4,
+            damage: 2,
+            pushDistance: 0,
+            description: 'Focused prism salvo striking primary tile + 4 orthogonal (+) splash tiles for 2 dmg.',
+          },
+        ],
+      };
+    }
+    const hp = 18 + vetBonus;
+    return {
+      id,
+      name: 'Vesper · Hollow Arbiter',
+      pilotName: 'Act III Sovereign',
+      unitClass: 'TORTOISE',
+      faction: 'ENEMY',
+      x,
+      y,
+      hp,
+      maxHp: hp,
+      armor: 2,
+      moveRange: 2,
+      hasMoved: false,
+      hasActed: false,
+      isBoss: true,
+      bossId: 'HOLLOW_ARBITER',
+      bossTitle: 'Hollow Court Arbiter',
+      splashPattern: 'NOVA_8',
+      clanId: 'HOLLOW_COURT',
+      abilities: [
+        {
+          id: 'null-resonance-quake',
+          name: 'Null Resonance Quake',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 2,
+          damage: 3,
+          pushDistance: 1,
+          description: 'Sovereign shockwave crushing primary tile + 4 orthogonal & diagonal splash tiles for 3 dmg + push.',
+        },
+      ],
+    };
+  }
+
+  const hpBonus = (difficulty === 'Veteran' ? 1 : 0) + (options?.isPrize ? 2 : 0);
+  const tagPrefix = options?.isPrize ? 'Prize ' : options?.isWild ? 'Wild ' : '';
+
+  if (unitClass === 'HOUND') {
+    return {
+      id,
+      name: `${tagPrefix}Scorched Hound`,
+      pilotName: options?.isPrize
+        ? 'Rival Elite Frame'
+        : options?.isWild
+        ? 'Untamed Frame'
+        : 'Feral Frame',
+      unitClass: 'HOUND',
+      faction: 'ENEMY',
+      x,
+      y,
+      hp: 4 + hpBonus,
+      maxHp: 4 + hpBonus,
+      armor: 0,
+      moveRange: 4,
+      hasMoved: false,
+      hasActed: false,
+      isWild: options?.isWild,
+      isPrize: options?.isPrize,
+      clanId: options?.clanId,
+      abilities: [
+        {
+          id: 'claw-lunge',
+          name: 'Claw Lunge',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 1,
+          damage: 2,
+          pushDistance: 0,
+          description: 'Fast melee strike targeting adjacent constructs or shrines.',
+        },
+      ],
+    };
+  }
+
+  if (unitClass === 'TORTOISE') {
+    return {
+      id,
+      name: `${tagPrefix}Bastion Tortoise`,
+      pilotName: options?.isPrize
+        ? 'Rival Elite Frame'
+        : options?.isWild
+        ? 'Untamed Frame'
+        : 'Heavy Siege Frame',
+      unitClass: 'TORTOISE',
+      faction: 'ENEMY',
+      x,
+      y,
+      hp: 7 + hpBonus,
+      maxHp: 7 + hpBonus,
+      armor: 1,
+      moveRange: 2,
+      hasMoved: false,
+      hasActed: false,
+      isWild: options?.isWild,
+      isPrize: options?.isPrize,
+      clanId: options?.clanId,
+      abilities: [
+        {
+          id: 'seismic-slam',
+          name: 'Seismic Slam',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 1,
+          damage: 3,
+          pushDistance: 1,
+          description: 'Crushing blow dealing 3 dmg and pushing the target 1 tile.',
+        },
+      ],
+    };
+  }
+
+  return {
+    id,
+    name: `${tagPrefix}Prism Drone`,
+    pilotName: options?.isPrize
+      ? 'Rival Elite Frame'
+      : options?.isWild
+      ? 'Untamed Frame'
+      : 'Artillery Frame',
+    unitClass: 'DRONE',
+    faction: 'ENEMY',
+    x,
+    y,
+    hp: 3 + hpBonus,
+    maxHp: 3 + hpBonus,
+    armor: 0,
+    moveRange: 3,
+    hasMoved: false,
+    hasActed: false,
+    isWild: options?.isWild,
+    isPrize: options?.isPrize,
+    clanId: options?.clanId,
+    abilities: [
+      {
+        id: 'arc-mortar',
+        name: 'Arc Mortar',
+        epCost: 0,
+        minRange: 2,
+        maxRange: 4,
+        damage: 2,
+        pushDistance: 0,
+        description: 'Ranged mortar strike hitting the target tile for 2 dmg.',
+      },
+    ],
+  };
+}
+
+export const MISSIONS: MissionConfig[] = [
+  {
+    id: 'sector-01',
+    sectorCode: 'Sector 01',
+    title: 'The Sunpetal Plinth',
+    subtitle: 'Defend the sanctuary shrines from feral constructs',
+    briefing:
+      'Rogue constructs are converging on the twin Sanctuary Plinths. Push enemies into Monoliths, detonate Volatile Pods, or plant traps along the lanes.',
+    operationType: 'DEFENSE',
+    totalTurns: 4,
+    startingEp: 2,
+    clanId: 'CINDER_PACK',
+    abilityTags: ['second_order', 'binding_constraint', 'margin_of_safety'],
+    terrainRows: [
+      '..B..M..',
+      '.S..C...',
+      '..M.P.B.',
+      '.B...M..',
+      '.S..C...',
+      '..M...B.',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 2, y: 1 },
+      { unitClass: 'LYNX', x: 2, y: 4 },
+      { unitClass: 'KESTREL', x: 0, y: 2 },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 5, y: 1 },
+      { unitClass: 'HOUND', x: 6, y: 4 },
+      { unitClass: 'DRONE', x: 7, y: 2 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'TORTOISE', x: 7, y: 3 },
+          { unitClass: 'HOUND', x: 6, y: 0 },
+        ],
+      },
+      {
+        turn: 3,
+        spawns: [{ unitClass: 'DRONE', x: 7, y: 5 }],
+      },
+    ],
+  },
+  {
+    id: 'sector-02',
+    sectorCode: 'Sector 02',
+    title: 'Shattered Causeway',
+    subtitle: 'Use chasm drops, volatile pods, and narrow bridges',
+    briefing:
+      'Ancient rifts split the causeway. Knock enemies into Chasms for instant kills, yank them with Vine Lure, or trigger Volatile Pods.',
+    operationType: 'DEFENSE',
+    totalTurns: 5,
+    startingEp: 2,
+    clanId: 'PRISM_AERIE',
+    abilityTags: ['inversion', 'second_order', 'opportunity_cost'],
+    terrainRows: [
+      '..XX..M.',
+      '.S..CP..',
+      '..M..X..',
+      '.B..XX..',
+      '.S.CP...',
+      '..XX..B.',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 2 },
+      { unitClass: 'LYNX', x: 2, y: 4 },
+      { unitClass: 'KESTREL', x: 0, y: 3 },
+    ],
+    initialEnemies: [
+      { unitClass: 'TORTOISE', x: 4, y: 1 },
+      { unitClass: 'HOUND', x: 6, y: 2 },
+      { unitClass: 'DRONE', x: 7, y: 4 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'HOUND', x: 7, y: 1 },
+          { unitClass: 'HOUND', x: 6, y: 5 },
+        ],
+      },
+      {
+        turn: 4,
+        spawns: [
+          { unitClass: 'TORTOISE', x: 7, y: 3 },
+          { unitClass: 'DRONE', x: 7, y: 0 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sector-03',
+    sectorCode: 'Sector 03',
+    title: 'Heart of the Grove',
+    subtitle: 'Hold the inner sanctuary against a full siege',
+    briefing:
+      'Heavy Bastion Tortoises lead a coordinated assault on the central sanctuary. Control Conduits to fuel traps, Vine Lures, and Sunpetal Mending.',
+    operationType: 'DEFENSE',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'STONEHIDE_BASTION',
+    abilityTags: ['pareto', 'ooda', 'causal_reasoning'],
+    terrainRows: [
+      '..M..B..',
+      '.B.C..M.',
+      'S..MP..X',
+      'S..B...X',
+      '.B.C..M.',
+      '..M..B..',
+    ],
+    playerSpawns: [
+      { unitClass: 'LYNX', x: 1, y: 2 },
+      { unitClass: 'AILURUS', x: 2, y: 3 },
+      { unitClass: 'KESTREL', x: 1, y: 4 },
+    ],
+    initialEnemies: [
+      { unitClass: 'TORTOISE', x: 5, y: 2 },
+      { unitClass: 'TORTOISE', x: 5, y: 3 },
+      { unitClass: 'HOUND', x: 5, y: 1 },
+      { unitClass: 'DRONE', x: 7, y: 4 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'HOUND', x: 6, y: 0 },
+          { unitClass: 'DRONE', x: 7, y: 5 },
+        ],
+      },
+      {
+        turn: 3,
+        spawns: [
+          { unitClass: 'TORTOISE', x: 6, y: 2 },
+          { unitClass: 'HOUND', x: 7, y: 1 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sector-04',
+    sectorCode: 'Strike 04',
+    title: 'Ember Forge Assault',
+    subtitle: 'Offensive Raid · Shatter both Enemy Relay Beacons',
+    briefing:
+      'Go on the offensive! Breach the Cinder Pack outpost and destroy both crimson Relay Beacons before Turn 5 ends, using Volatile Pods and traps to clear the defenders.',
+    operationType: 'ASSAULT',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'CINDER_PACK',
+    abilityTags: ['second_order', 'pareto', 'ooda'],
+    terrainRows: [
+      '..B..M.E',
+      '.C..P...',
+      '..M..X..',
+      '....P.M.',
+      '.C...B..',
+      '..M..X.E',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 2, y: 1 },
+      { unitClass: 'LYNX', x: 2, y: 4 },
+      { unitClass: 'KESTREL', x: 0, y: 2 },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 4, y: 0 },
+      { unitClass: 'DRONE', x: 5, y: 1 },
+      { unitClass: 'TORTOISE', x: 5, y: 4 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [{ unitClass: 'HOUND', x: 6, y: 2 }],
+      },
+      {
+        turn: 3,
+        spawns: [
+          { unitClass: 'DRONE', x: 6, y: 3 },
+          { unitClass: 'HOUND', x: 6, y: 0 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sector-05',
+    sectorCode: 'Heist 05',
+    title: 'Sunpetal Vault Raid',
+    subtitle: 'Capture the Flag · Steal the eastern Core & extract west',
+    briefing:
+      'Cinder Pack raiders stockpiled stolen Sunpetal Cores inside the eastern Vault. Sprint in, seize the Core Crate at H3, and extract any carrier onto a western Extraction Pad (Col A) before Turn 5 ends!',
+    operationType: 'CAPTURE_FLAG',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'CINDER_PACK',
+    abilityTags: ['ooda', 'opportunity_cost', 'second_order'],
+    terrainRows: [
+      '..B..M..',
+      'Z.C..P..',
+      '..M..X.F',
+      '.B..M...',
+      'Z.C..P..',
+      '..B..M..',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 1 },
+      { unitClass: 'LYNX', x: 1, y: 4 },
+      { unitClass: 'KESTREL', x: 0, y: 2 },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 5, y: 1 },
+      { unitClass: 'TORTOISE', x: 6, y: 3 },
+      { unitClass: 'DRONE', x: 7, y: 0 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [{ unitClass: 'HOUND', x: 6, y: 5 }],
+      },
+      {
+        turn: 3,
+        spawns: [{ unitClass: 'DRONE', x: 7, y: 4 }],
+      },
+    ],
+  },
+  {
+    id: 'sector-06',
+    sectorCode: 'Control 06',
+    title: 'Tri-Sector Relay',
+    subtitle: 'Zone Control A·B·C · Hold all 3 or lead at Turn 5',
+    briefing:
+      'Seize Control Zones A, B, and C across the basin relays. Win immediately if your squad locks down all 3 zones at turn resolution, or finish Turn 5 controlling strictly more zones than the enemy!',
+    operationType: 'ZONE_CONTROL',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'PRISM_AERIE',
+    abilityTags: ['pareto', 'binding_constraint', 'ooda'],
+    terrainRows: [
+      '..B..M..',
+      '.C.1..P.',
+      '..M.B.M.',
+      '.B..2..C',
+      '..P..3..',
+      '..M..B..',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 0, y: 1 },
+      { unitClass: 'LYNX', x: 0, y: 3 },
+      { unitClass: 'KESTREL', x: 1, y: 4 },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 5, y: 1 },
+      { unitClass: 'DRONE', x: 6, y: 3 },
+      { unitClass: 'TORTOISE', x: 5, y: 5 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [{ unitClass: 'HOUND', x: 7, y: 2 }],
+      },
+      {
+        turn: 3,
+        spawns: [{ unitClass: 'DRONE', x: 7, y: 4 }],
+      },
+    ],
+  },
+  {
+    id: 'sector-07',
+    sectorCode: 'Crucible 07',
+    title: 'Abyssal Storm Ring',
+    subtitle: 'Battle Royale · Survive the shrinking storm & clear all rivals',
+    briefing:
+      'A collapsing Abyssal Storm swallows the outer arena ring each turn, dealing 2 armor-piercing damage to constructs caught outside. Fight inward, shove rivals into active Storm tiles, and be the last squad standing!',
+    operationType: 'BATTLE_ROYALE',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'STONEHIDE_BASTION',
+    abilityTags: ['inversion', 'margin_of_safety', 'second_order'],
+    terrainRows: [
+      'X.B..B.X',
+      '.C.M..P.',
+      '.B.CB.M.',
+      '.P..BC..',
+      '.M..P.C.',
+      'X.B..B.X',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 2 },
+      { unitClass: 'LYNX', x: 2, y: 3 },
+      { unitClass: 'KESTREL', x: 1, y: 1 },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 5, y: 1 },
+      { unitClass: 'TORTOISE', x: 5, y: 4 },
+      { unitClass: 'DRONE', x: 6, y: 3 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'HOUND', x: 4, y: 1 },
+          { unitClass: 'HOUND', x: 3, y: 4 },
+        ],
+      },
+    ],
+  },
+];

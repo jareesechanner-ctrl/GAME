@@ -1,0 +1,2152 @@
+import {
+  AbilitySpec,
+  BanterTrigger,
+  BossSplashPattern,
+  CombatEvent,
+  EnemyIntent,
+  Faction,
+  FloatingPopup,
+  GridCoord,
+  MissionConfig,
+  OperationType,
+  TerrainType,
+  Tile,
+  Unit,
+} from '../types/game';
+
+export interface BanterCue {
+  unitId: string;
+  x: number;
+  y: number;
+  trigger: BanterTrigger;
+}
+
+export const GRID_COLS = 8;
+export const GRID_ROWS = 6;
+
+let eventSeq = 1;
+
+export function makeId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${eventSeq++}`;
+}
+
+export function isZoneTerrain(terrain: TerrainType): boolean {
+  return terrain === 'ZONE_A' || terrain === 'ZONE_B' || terrain === 'ZONE_C';
+}
+
+export function updateBattleRoyaleStormTiles(tiles: Tile[][], turn: number): void {
+  for (let y = 0; y < GRID_ROWS; y++) {
+    for (let x = 0; x < GRID_COLS; x++) {
+      const tile = tiles[y]?.[x];
+      if (!tile) continue;
+      const ringDepth = Math.min(x, GRID_COLS - 1 - x, y, GRID_ROWS - 1 - y);
+      if (turn <= 1) {
+        tile.stormState = ringDepth === 0 ? 'WARNING' : 'SAFE';
+      } else if (turn === 2) {
+        tile.stormState =
+          ringDepth === 0 ? 'ACTIVE' : ringDepth === 1 ? 'WARNING' : 'SAFE';
+      } else if (turn === 3) {
+        const isInnerRim = ringDepth >= 2 && (x === 2 || x === 5);
+        tile.stormState =
+          ringDepth <= 1 ? 'ACTIVE' : isInnerRim ? 'WARNING' : 'SAFE';
+      } else {
+        const isInnerRim = ringDepth >= 2 && (x === 2 || x === 5);
+        tile.stormState =
+          ringDepth <= 1 || isInnerRim ? 'ACTIVE' : 'SAFE';
+      }
+    }
+  }
+}
+
+export function buildGridFromMission(mission: MissionConfig): Tile[][] {
+  const charMap: Record<string, TerrainType> = {
+    '.': 'PLAIN',
+    B: 'BLOSSOM',
+    M: 'MONOLITH',
+    C: 'CONDUIT',
+    S: 'SHRINE',
+    X: 'CHASM',
+    E: 'BEACON',
+    P: 'VOLATILE_POD',
+    F: 'FLAG_PEDESTAL',
+    Z: 'EXTRACT_ZONE',
+    '1': 'ZONE_A',
+    '2': 'ZONE_B',
+    '3': 'ZONE_C',
+  };
+
+  const grid: Tile[][] = mission.terrainRows.map((rowStr, y) =>
+    rowStr.split('').map((ch, x) => {
+      const terrain = charMap[ch] ?? 'PLAIN';
+      if (terrain === 'SHRINE') {
+        return {
+          x,
+          y,
+          terrain,
+          shrineHp: 4,
+          shrineMaxHp: 4,
+          shrineShielded: false,
+        };
+      }
+      if (terrain === 'BEACON') {
+        return {
+          x,
+          y,
+          terrain,
+          beaconHp: 4,
+          beaconMaxHp: 4,
+        };
+      }
+      if (terrain === 'FLAG_PEDESTAL') {
+        return {
+          x,
+          y,
+          terrain,
+          hasFlag: true,
+        };
+      }
+      if (isZoneTerrain(terrain)) {
+        return {
+          x,
+          y,
+          terrain,
+          zoneOwner: 'NEUTRAL',
+        };
+      }
+      return { x, y, terrain };
+    })
+  );
+
+  if (mission.operationType === 'BATTLE_ROYALE') {
+    updateBattleRoyaleStormTiles(grid, 1);
+  }
+
+  return grid;
+}
+
+export function inBounds(x: number, y: number): boolean {
+  return x >= 0 && x < GRID_COLS && y >= 0 && y < GRID_ROWS;
+}
+
+export function manhattan(x1: number, y1: number, x2: number, y2: number): number {
+  return Math.abs(x1 - x2) + Math.abs(y1 - y2);
+}
+
+export function isWalkableTerrain(terrain: TerrainType): boolean {
+  return (
+    terrain === 'PLAIN' ||
+    terrain === 'BLOSSOM' ||
+    terrain === 'CONDUIT' ||
+    terrain === 'FLAG_PEDESTAL' ||
+    terrain === 'EXTRACT_ZONE' ||
+    terrain === 'ZONE_A' ||
+    terrain === 'ZONE_B' ||
+    terrain === 'ZONE_C'
+  );
+}
+
+export function getUnitAt(units: Unit[], x: number, y: number): Unit | undefined {
+  return units.find((u) => u.hp > 0 && u.x === x && u.y === y);
+}
+
+export function getReachableTiles(
+  unit: Unit,
+  tiles: Tile[][],
+  units: Unit[]
+): GridCoord[] {
+  if (unit.hasMoved || unit.rooted) return [];
+
+  const visited = new Map<string, number>();
+  const queue: Array<{ x: number; y: number; dist: number }> = [
+    { x: unit.x, y: unit.y, dist: 0 },
+  ];
+  visited.set(`${unit.x},${unit.y}`, 0);
+
+  const reachable: GridCoord[] = [];
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.dist > 0 && !getUnitAt(units, cur.x, cur.y)) {
+      reachable.push({ x: cur.x, y: cur.y });
+    }
+    if (cur.dist >= unit.moveRange) continue;
+
+    for (const [dx, dy] of dirs) {
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (!inBounds(nx, ny)) continue;
+      if (!isWalkableTerrain(tiles[ny][nx].terrain)) continue;
+
+      const blocker = getUnitAt(units, nx, ny);
+      if (blocker && blocker.faction !== unit.faction) continue;
+
+      const key = `${nx},${ny}`;
+      const nextDist = cur.dist + 1;
+      if (!visited.has(key) || visited.get(key)! > nextDist) {
+        visited.set(key, nextDist);
+        queue.push({ x: nx, y: ny, dist: nextDist });
+      }
+    }
+  }
+
+  return reachable;
+}
+
+export function getTargetableTiles(
+  unit: Unit,
+  ability: AbilitySpec,
+  tiles: Tile[][],
+  units: Unit[]
+): GridCoord[] {
+  if (unit.hasActed) return [];
+
+  const targets: GridCoord[] = [];
+  for (let y = 0; y < GRID_ROWS; y++) {
+    for (let x = 0; x < GRID_COLS; x++) {
+      const d = manhattan(unit.x, unit.y, x, y);
+      if (d < ability.minRange || d > ability.maxRange) continue;
+
+      const occupant = getUnitAt(units, x, y);
+      const tile = tiles[y][x];
+
+      if (ability.placeTrap) {
+        if (isWalkableTerrain(tile.terrain) && !occupant && !tile.trap) {
+          targets.push({ x, y });
+        }
+      } else if (ability.healAmount) {
+        const validAlly = occupant && occupant.faction === 'PLAYER';
+        const validShrine =
+          ability.shieldShrine && tile.terrain === 'SHRINE' && (tile.shrineHp ?? 0) > 0;
+        if (validAlly || validShrine) {
+          targets.push({ x, y });
+        }
+      } else {
+        const validEnemy = occupant && occupant.faction === 'ENEMY';
+        const validBeacon = tile.terrain === 'BEACON' && (tile.beaconHp ?? 0) > 0;
+        const validPod = tile.terrain === 'VOLATILE_POD';
+        if (validEnemy || validBeacon || validPod) {
+          targets.push({ x, y });
+        }
+      }
+    }
+  }
+  return targets;
+}
+
+export function computePushVector(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number
+): GridCoord {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return { x: dx >= 0 ? 1 : -1, y: 0 };
+  }
+  return { x: 0, y: dy >= 0 ? 1 : -1 };
+}
+
+export function computePullVector(
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number
+): GridCoord {
+  const push = computePushVector(fromX, fromY, toX, toY);
+  return { x: -push.x, y: -push.y };
+}
+
+export interface PushPreview {
+  finalX: number;
+  finalY: number;
+  collisionType:
+    | 'NONE'
+    | 'MONOLITH'
+    | 'UNIT'
+    | 'SHRINE'
+    | 'BEACON'
+    | 'VOLATILE_POD'
+    | 'CHASM'
+    | 'EDGE';
+  collisionCoord?: GridCoord;
+  bonusDamage: number;
+  instantKill: boolean;
+}
+
+export function previewPush(
+  target: Unit,
+  dx: number,
+  dy: number,
+  distance: number,
+  tiles: Tile[][],
+  units: Unit[]
+): PushPreview {
+  let curX = target.x;
+  let curY = target.y;
+
+  for (let step = 0; step < distance; step++) {
+    const nx = curX + dx;
+    const ny = curY + dy;
+
+    if (!inBounds(nx, ny)) {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'EDGE',
+        bonusDamage: 1,
+        instantKill: false,
+      };
+    }
+
+    const nextTile = tiles[ny][nx];
+    if (nextTile.terrain === 'CHASM') {
+      return {
+        finalX: nx,
+        finalY: ny,
+        collisionType: 'CHASM',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 0,
+        instantKill: true,
+      };
+    }
+
+    if (nextTile.terrain === 'VOLATILE_POD') {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'VOLATILE_POD',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 0,
+        instantKill: false,
+      };
+    }
+
+    if (nextTile.terrain === 'MONOLITH') {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'MONOLITH',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 2,
+        instantKill: false,
+      };
+    }
+
+    if (nextTile.terrain === 'SHRINE') {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'SHRINE',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 1,
+        instantKill: false,
+      };
+    }
+
+    if (nextTile.terrain === 'BEACON') {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'BEACON',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 1,
+        instantKill: false,
+      };
+    }
+
+    const blockingUnit = getUnitAt(units, nx, ny);
+    if (blockingUnit && blockingUnit.id !== target.id) {
+      return {
+        finalX: curX,
+        finalY: curY,
+        collisionType: 'UNIT',
+        collisionCoord: { x: nx, y: ny },
+        bonusDamage: 1,
+        instantKill: false,
+      };
+    }
+
+    curX = nx;
+    curY = ny;
+  }
+
+  return {
+    finalX: curX,
+    finalY: curY,
+    collisionType: 'NONE',
+    bonusDamage: 0,
+    instantKill: false,
+  };
+}
+
+/**
+ * Triggers any trap present on a tile when a unit enters or is displaced onto it.
+ * Mutates the passed `unit` and `tile` directly inside simulation copies.
+ */
+export function applyTrapOnTile(
+  unit: Unit,
+  tile: Tile,
+  turn: number,
+  popups: FloatingPopup[],
+  events: CombatEvent[],
+  banterCuesOut?: BanterCue[]
+): { killsAdded: number } {
+  if (!tile.trap || unit.hp <= 0) return { killsAdded: 0 };
+
+  const trapType = tile.trap;
+  tile.trap = undefined;
+  tile.trapOwner = undefined;
+  let killsAdded = 0;
+
+  if (trapType === 'EMBER_MINE') {
+    if (unit.shielded) {
+      unit.shielded = false;
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: 'Mine! Shield Broken',
+        tone: 'shield',
+      });
+    } else {
+      unit.hp = Math.max(0, unit.hp - 3);
+      if (unit.hp > 0) unit.marked = true;
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: 'Ember Mine -3!',
+        tone: 'damage',
+      });
+      if (unit.hp === 0 && unit.faction === 'ENEMY') {
+        killsAdded++;
+        unit.intent = null;
+      } else if (unit.hp > 0 && banterCuesOut) {
+        banterCuesOut.push({
+          unitId: unit.id,
+          x: unit.x,
+          y: unit.y,
+          trigger: 'TAKING_DAMAGE',
+        });
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} triggered an Ember Mine (3 dmg${unit.hp > 0 ? ', Marked' : ', destroyed'})!`,
+      tone: unit.faction === 'ENEMY' ? 'player' : 'enemy',
+    });
+  } else if (trapType === 'ROOT_SNARE') {
+    if (unit.shielded) {
+      unit.shielded = false;
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: 'Snare! Shield Broken',
+        tone: 'shield',
+      });
+    } else {
+      unit.hp = Math.max(0, unit.hp - 1);
+      if (unit.hp > 0) {
+        unit.rooted = true;
+        unit.intent = null;
+        if (banterCuesOut) {
+          banterCuesOut.push({
+            unitId: unit.id,
+            x: unit.x,
+            y: unit.y,
+            trigger: 'TAKING_DAMAGE',
+          });
+        }
+      }
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: unit.hp > 0 ? 'Snared! Halted' : 'Snared -1!',
+        tone: 'push',
+      });
+      if (unit.hp === 0 && unit.faction === 'ENEMY') {
+        killsAdded++;
+        unit.intent = null;
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} stepped into a Sunpetal Snare — rooted and attack canceled!`,
+      tone: unit.faction === 'ENEMY' ? 'player' : 'enemy',
+    });
+  }
+
+  return { killsAdded };
+}
+
+export function handleCarrierDroppedFlag(
+  unit: Unit,
+  tiles: Tile[][],
+  popups: FloatingPopup[],
+  events: CombatEvent[],
+  turn: number
+): void {
+  if (!unit.carryingFlag) return;
+  unit.carryingFlag = false;
+
+  let dropTile = tiles[unit.y]?.[unit.x];
+  if (!dropTile || !isWalkableTerrain(dropTile.terrain)) {
+    outer: for (let r = 1; r <= 6; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const nx = unit.x + dx;
+          const ny = unit.y + dy;
+          if (inBounds(nx, ny) && isWalkableTerrain(tiles[ny][nx].terrain)) {
+            dropTile = tiles[ny][nx];
+            break outer;
+          }
+        }
+      }
+    }
+  }
+
+  if (dropTile) {
+    dropTile.hasFlag = true;
+    popups.push({
+      id: makeId('pop'),
+      x: dropTile.x,
+      y: dropTile.y,
+      text: 'Core Dropped!',
+      tone: 'push',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} dropped the Sunpetal Core at ${String.fromCharCode(65 + dropTile.x)}${
+        dropTile.y + 1
+      }!`,
+      tone: 'objective',
+    });
+  }
+}
+
+export function applyTileEntryEffects(
+  unit: Unit,
+  tile: Tile,
+  tiles: Tile[][],
+  turn: number,
+  popups: FloatingPopup[],
+  events: CombatEvent[],
+  banterCuesOut?: BanterCue[],
+  onDisplaced = false
+): { killsAdded: number } {
+  let killsAdded = 0;
+
+  if (tile.trap && unit.hp > 0) {
+    const trapRes = applyTrapOnTile(unit, tile, turn, popups, events, banterCuesOut);
+    killsAdded += trapRes.killsAdded;
+  }
+
+  if (onDisplaced && tile.stormState === 'ACTIVE' && unit.hp > 0) {
+    if (unit.shielded) {
+      unit.shielded = false;
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: 'Storm! Shield Broken',
+        tone: 'shield',
+      });
+    } else {
+      unit.hp = Math.max(0, unit.hp - 2);
+      popups.push({
+        id: makeId('pop'),
+        x: unit.x,
+        y: unit.y,
+        text: 'Storm -2!',
+        tone: 'damage',
+      });
+      if (unit.hp === 0 && unit.faction === 'ENEMY') {
+        killsAdded++;
+        unit.intent = null;
+      } else if (unit.hp > 0 && banterCuesOut) {
+        banterCuesOut.push({
+          unitId: unit.id,
+          x: unit.x,
+          y: unit.y,
+          trigger: 'TAKING_DAMAGE',
+        });
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} was slammed into the Abyssal Storm (2 dmg)!`,
+      tone: unit.faction === 'ENEMY' ? 'player' : 'enemy',
+    });
+  }
+
+  if (unit.hp <= 0) {
+    handleCarrierDroppedFlag(unit, tiles, popups, events, turn);
+    return { killsAdded };
+  }
+
+  if (unit.faction === 'PLAYER' && tile.hasFlag && !unit.carryingFlag) {
+    tile.hasFlag = false;
+    unit.carryingFlag = true;
+    popups.push({
+      id: makeId('pop'),
+      x: unit.x,
+      y: unit.y,
+      text: 'Core Seized!',
+      tone: 'heal',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} seized the Sunpetal Vault Core! Extract onto Columns A–B.`,
+      tone: 'objective',
+    });
+    if (banterCuesOut) {
+      banterCuesOut.push({
+        unitId: unit.id,
+        x: unit.x,
+        y: unit.y,
+        trigger: 'SUPPORT_OR_TRAP',
+      });
+    }
+  }
+
+  if (isZoneTerrain(tile.terrain) && tile.zoneOwner !== unit.faction) {
+    tile.zoneOwner = unit.faction;
+    const letter =
+      tile.terrain === 'ZONE_A' ? 'A' : tile.terrain === 'ZONE_B' ? 'B' : 'C';
+    popups.push({
+      id: makeId('pop'),
+      x: unit.x,
+      y: unit.y,
+      text: `Zone ${letter} Claimed!`,
+      tone: unit.faction === 'PLAYER' ? 'shield' : 'damage',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} claimed Control Zone ${letter}!`,
+      tone: unit.faction === 'PLAYER' ? 'player' : 'enemy',
+    });
+    if (unit.faction === 'PLAYER' && banterCuesOut) {
+      banterCuesOut.push({
+        unitId: unit.id,
+        x: unit.x,
+        y: unit.y,
+        trigger: 'SUPPORT_OR_TRAP',
+      });
+    }
+  }
+
+  return { killsAdded };
+}
+
+/**
+ * Triggers a Volatile Pod chain blast (+ pattern, 2 armor-piercing dmg + 1-tile knockback).
+ */
+export function detonateVolatilePod(
+  startX: number,
+  startY: number,
+  units: Unit[],
+  tiles: Tile[][],
+  turn: number,
+  popups: FloatingPopup[],
+  events: CombatEvent[]
+): { collisionsAdded: number; killsAdded: number } {
+  const queue: GridCoord[] = [{ x: startX, y: startY }];
+  const seen = new Set<string>();
+  let collisionsAdded = 0;
+  let killsAdded = 0;
+
+  while (queue.length > 0) {
+    const pod = queue.shift()!;
+    const key = `${pod.x},${pod.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const podTile = tiles[pod.y]?.[pod.x];
+    if (!podTile || podTile.terrain !== 'VOLATILE_POD') continue;
+
+    podTile.terrain = 'PLAIN';
+    collisionsAdded++;
+
+    popups.push({
+      id: makeId('pop'),
+      x: pod.x,
+      y: pod.y,
+      text: 'Pod Blast!',
+      tone: 'destroy',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `Volatile Pod at ${String.fromCharCode(65 + pod.x)}${pod.y + 1} detonated in a chain blast!`,
+      tone: 'objective',
+    });
+
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
+    for (const [dx, dy] of dirs) {
+      const nx = pod.x + dx;
+      const ny = pod.y + dy;
+      if (!inBounds(nx, ny)) continue;
+
+      const nTile = tiles[ny][nx];
+      if (nTile.terrain === 'VOLATILE_POD') {
+        queue.push({ x: nx, y: ny });
+        continue;
+      }
+
+      if (nTile.terrain === 'BEACON' && (nTile.beaconHp ?? 0) > 0) {
+        nTile.beaconHp = Math.max(0, (nTile.beaconHp ?? 4) - 2);
+        popups.push({
+          id: makeId('pop'),
+          x: nx,
+          y: ny,
+          text: nTile.beaconHp === 0 ? 'Beacon Shattered!' : 'Blast -2',
+          tone: nTile.beaconHp === 0 ? 'destroy' : 'damage',
+        });
+        if (nTile.beaconHp === 0) {
+          nTile.terrain = 'PLAIN';
+        }
+      } else if (nTile.terrain === 'SHRINE' && (nTile.shrineHp ?? 0) > 0) {
+        if (nTile.shrineShielded) {
+          nTile.shrineShielded = false;
+          popups.push({
+            id: makeId('pop'),
+            x: nx,
+            y: ny,
+            text: 'Shield Blocked!',
+            tone: 'shield',
+          });
+        } else {
+          nTile.shrineHp = Math.max(0, (nTile.shrineHp ?? 4) - 2);
+          popups.push({
+            id: makeId('pop'),
+            x: nx,
+            y: ny,
+            text: 'Plinth -2',
+            tone: 'damage',
+          });
+        }
+      }
+
+      const adjUnit = getUnitAt(units, nx, ny);
+      if (adjUnit) {
+        if (adjUnit.shielded) {
+          adjUnit.shielded = false;
+          popups.push({
+            id: makeId('pop'),
+            x: adjUnit.x,
+            y: adjUnit.y,
+            text: 'Shield Broken',
+            tone: 'shield',
+          });
+        } else {
+          adjUnit.hp = Math.max(0, adjUnit.hp - 2);
+          popups.push({
+            id: makeId('pop'),
+            x: adjUnit.x,
+            y: adjUnit.y,
+            text: '-2 Blast',
+            tone: 'damage',
+          });
+          if (adjUnit.hp === 0 && adjUnit.faction === 'ENEMY') {
+            killsAdded++;
+            adjUnit.intent = null;
+          }
+        }
+
+        if (adjUnit.hp > 0) {
+          const pushRes = previewPush(adjUnit, dx, dy, 1, tiles, units);
+          const movedX = pushRes.finalX - adjUnit.x;
+          const movedY = pushRes.finalY - adjUnit.y;
+          if (pushRes.instantKill) {
+            adjUnit.x = pushRes.finalX;
+            adjUnit.y = pushRes.finalY;
+            adjUnit.hp = 0;
+            adjUnit.intent = null;
+            if (adjUnit.faction === 'ENEMY') killsAdded++;
+            popups.push({
+              id: makeId('pop'),
+              x: adjUnit.x,
+              y: adjUnit.y,
+              text: 'Chasm Fall!',
+              tone: 'destroy',
+            });
+          } else {
+            adjUnit.x = pushRes.finalX;
+            adjUnit.y = pushRes.finalY;
+            if (adjUnit.intent && (movedX !== 0 || movedY !== 0)) {
+              adjUnit.intent = {
+                ...adjUnit.intent,
+                targetX: adjUnit.intent.targetX + movedX,
+                targetY: adjUnit.intent.targetY + movedY,
+                splashCoords: adjUnit.intent.splashCoords?.map((c) => ({
+                  x: c.x + movedX,
+                  y: c.y + movedY,
+                })),
+              };
+            }
+            const trapRes = applyTileEntryEffects(
+              adjUnit,
+              tiles[adjUnit.y][adjUnit.x],
+              tiles,
+              turn,
+              popups,
+              events,
+              undefined,
+              true
+            );
+            killsAdded += trapRes.killsAdded;
+          }
+        }
+      }
+    }
+  }
+
+  return { collisionsAdded, killsAdded };
+}
+
+export interface ActionResolution {
+  units: Unit[];
+  tiles: Tile[][];
+  popups: FloatingPopup[];
+  events: CombatEvent[];
+  banterCues: BanterCue[];
+  collisionsAdded: number;
+  killsAdded: number;
+  didCollide: boolean;
+  didHeal: boolean;
+}
+
+export function resolvePlayerAbility(
+  attackerId: string,
+  ability: AbilitySpec,
+  targetX: number,
+  targetY: number,
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  turn: number
+): ActionResolution {
+  const units = unitsIn.map((u) => ({
+    ...u,
+    intent: u.intent ? { ...u.intent } : u.intent,
+  }));
+  const tiles = tilesIn.map((row) => row.map((t) => ({ ...t })));
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+  const banterCues: BanterCue[] = [];
+  let collisionsAdded = 0;
+  let killsAdded = 0;
+  let didCollide = false;
+  let didHeal = false;
+
+  const attacker = units.find((u) => u.id === attackerId);
+  if (!attacker) {
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
+
+  attacker.hasActed = true;
+  const targetTile = tiles[targetY][targetX];
+
+  // Trap Deployment Ability
+  if (ability.placeTrap) {
+    if (isWalkableTerrain(targetTile.terrain) && !getUnitAt(units, targetX, targetY)) {
+      targetTile.trap = ability.placeTrap;
+      targetTile.trapOwner = 'PLAYER';
+      const label =
+        ability.placeTrap === 'EMBER_MINE' ? 'Ember Mine' : 'Sunpetal Snare';
+      popups.push({
+        id: makeId('pop'),
+        x: targetX,
+        y: targetY,
+        text: `${label} Set`,
+        tone: 'push',
+      });
+      events.push({
+        id: makeId('evt'),
+        turn,
+        text: `${attacker.name} deployed a ${label} at ${String.fromCharCode(
+          65 + targetX
+        )}${targetY + 1}.`,
+        tone: 'player',
+      });
+      banterCues.push({
+        unitId: attacker.id,
+        x: attacker.x,
+        y: attacker.y,
+        trigger: 'SUPPORT_OR_TRAP',
+      });
+    }
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
+
+  // Support / Heal / Shield ability
+  if (ability.healAmount) {
+    didHeal = true;
+    const targetCoords: GridCoord[] = [{ x: targetX, y: targetY }];
+    if (ability.aoeHealShield) {
+      const cardinals = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dy] of cardinals) {
+        const nx = attacker.x + dx;
+        const ny = attacker.y + dy;
+        if (inBounds(nx, ny) && !targetCoords.some((c) => c.x === nx && c.y === ny)) {
+          targetCoords.push({ x: nx, y: ny });
+        }
+      }
+    }
+
+    let appliedAny = false;
+    for (const coord of targetCoords) {
+      const ally = getUnitAt(units, coord.x, coord.y);
+      const cTile = tiles[coord.y][coord.x];
+      if (ally && ally.faction === 'PLAYER') {
+        const before = ally.hp;
+        ally.hp = Math.min(ally.maxHp, ally.hp + ability.healAmount);
+        const healed = ally.hp - before;
+        ally.shielded = true;
+        appliedAny = true;
+        popups.push({
+          id: makeId('pop'),
+          x: coord.x,
+          y: coord.y,
+          text: healed > 0 ? `+${healed} HP · Shield` : 'Shielded',
+          tone: 'heal',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${attacker.name} mended ${ally.name} (+${healed} HP, Shield active).`,
+          tone: 'player',
+        });
+      } else if (cTile.terrain === 'SHRINE' && ability.shieldShrine) {
+        cTile.shrineShielded = true;
+        if ((cTile.shrineHp ?? 0) < (cTile.shrineMaxHp ?? 4)) {
+          cTile.shrineHp = Math.min(
+            cTile.shrineMaxHp ?? 4,
+            (cTile.shrineHp ?? 0) + 1
+          );
+        }
+        appliedAny = true;
+        popups.push({
+          id: makeId('pop'),
+          x: coord.x,
+          y: coord.y,
+          text: 'Plinth Shielded',
+          tone: 'shield',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${attacker.name} raised a Sunpetal Shield over the Sanctuary Plinth.`,
+          tone: 'objective',
+        });
+      }
+    }
+
+    if (appliedAny) {
+      banterCues.push({
+        unitId: attacker.id,
+        x: attacker.x,
+        y: attacker.y,
+        trigger: 'SUPPORT_OR_TRAP',
+      });
+    }
+
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
+
+  // Direct Attack on Volatile Pod
+  if (targetTile.terrain === 'VOLATILE_POD') {
+    didCollide = true;
+    const blast = detonateVolatilePod(
+      targetX,
+      targetY,
+      units,
+      tiles,
+      turn,
+      popups,
+      events
+    );
+    collisionsAdded += blast.collisionsAdded;
+    killsAdded += blast.killsAdded;
+    banterCues.push({
+      unitId: attacker.id,
+      x: attacker.x,
+      y: attacker.y,
+      trigger: 'CRITICAL_ATTACK',
+    });
+    return {
+      units: units.filter((u) => u.hp > 0),
+      tiles,
+      popups,
+      events,
+      banterCues,
+      collisionsAdded,
+      killsAdded,
+      didCollide,
+      didHeal,
+    };
+  }
+
+  // Direct Attack on Enemy Relay Beacon
+  if (targetTile.terrain === 'BEACON' && (targetTile.beaconHp ?? 0) > 0) {
+    const dmg = Math.max(1, ability.damage);
+    targetTile.beaconHp = Math.max(0, (targetTile.beaconHp ?? 4) - dmg);
+    popups.push({
+      id: makeId('pop'),
+      x: targetX,
+      y: targetY,
+      text: targetTile.beaconHp === 0 ? 'Beacon Shattered!' : `Beacon -${dmg}`,
+      tone: targetTile.beaconHp === 0 ? 'destroy' : 'damage',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text:
+        targetTile.beaconHp === 0
+          ? `${attacker.name} shattered the Enemy Relay Beacon at ${String.fromCharCode(
+              65 + targetX
+            )}${targetY + 1}!`
+          : `${attacker.name} struck the Enemy Relay Beacon for ${dmg} dmg.`,
+      tone: 'objective',
+    });
+    if (targetTile.beaconHp === 0) {
+      targetTile.terrain = 'PLAIN';
+      didCollide = true;
+      banterCues.push({
+        unitId: attacker.id,
+        x: attacker.x,
+        y: attacker.y,
+        trigger: 'CRITICAL_ATTACK',
+      });
+    }
+    return {
+      units: units.filter((u) => u.hp > 0),
+      tiles,
+      popups,
+      events,
+      banterCues,
+      collisionsAdded,
+      killsAdded,
+      didCollide,
+      didHeal,
+    };
+  }
+
+  // Offensive ability against Unit
+  const target = getUnitAt(units, targetX, targetY);
+  if (!target) {
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
+
+  const terrainArmor = targetTile.terrain === 'BLOSSOM' ? 1 : 0;
+  const markBonus = target.marked ? 1 : 0;
+  const ignoreArmor = ability.id === 'prism-bolt' || Boolean(ability.ignoreArmor);
+  const effectiveArmor = ignoreArmor ? 0 : target.armor + terrainArmor;
+  const rawDmg = Math.max(1, ability.damage + markBonus - effectiveArmor);
+
+  if (target.shielded) {
+    target.shielded = false;
+    popups.push({
+      id: makeId('pop'),
+      x: target.x,
+      y: target.y,
+      text: 'Shield Broken',
+      tone: 'shield',
+    });
+  } else {
+    target.hp = Math.max(0, target.hp - rawDmg);
+    popups.push({
+      id: makeId('pop'),
+      x: target.x,
+      y: target.y,
+      text: `-${rawDmg}`,
+      tone: 'damage',
+    });
+  }
+
+  if ((ability.id === 'prism-bolt' || ability.markTarget) && target.hp > 0) {
+    target.marked = true;
+  } else if (target.marked) {
+    target.marked = false;
+  }
+
+  events.push({
+    id: makeId('evt'),
+    turn,
+    text: `${attacker.name} hit ${target.name} with ${ability.name} for ${rawDmg} dmg.`,
+    tone: 'player',
+  });
+
+  // Apply Push or Pull displacement if target survived
+  const displacementDist = ability.pullDistance
+    ? ability.pullDistance
+    : ability.pushDistance;
+
+  if (target.hp > 0 && displacementDist > 0) {
+    const vec = ability.pullDistance
+      ? computePullVector(attacker.x, attacker.y, target.x, target.y)
+      : computePushVector(attacker.x, attacker.y, target.x, target.y);
+
+    const pushRes = previewPush(
+      target,
+      vec.x,
+      vec.y,
+      displacementDist,
+      tiles,
+      units
+    );
+
+    const movedX = pushRes.finalX - target.x;
+    const movedY = pushRes.finalY - target.y;
+
+  if (pushRes.instantKill) {
+      target.x = pushRes.finalX;
+      target.y = pushRes.finalY;
+      target.hp = 0;
+      target.intent = null;
+      didCollide = true;
+      collisionsAdded++;
+      killsAdded++;
+      popups.push({
+        id: makeId('pop'),
+        x: target.x,
+        y: target.y,
+        text: 'Chasm Fall!',
+        tone: 'destroy',
+      });
+      events.push({
+        id: makeId('evt'),
+        turn,
+        text: `${target.name} was knocked into the Abyssal Chasm and destroyed!`,
+        tone: 'player',
+      });
+      banterCues.push({
+        unitId: attacker.id,
+        x: attacker.x,
+        y: attacker.y,
+        trigger: 'CRITICAL_ATTACK',
+      });
+      return {
+        units: units.filter((u) => u.hp > 0),
+        tiles,
+        popups,
+        events,
+        banterCues,
+        collisionsAdded,
+        killsAdded,
+        didCollide,
+        didHeal,
+      };
+    }
+
+    target.x = pushRes.finalX;
+    target.y = pushRes.finalY;
+
+    // Shift enemy telegraphed intent (and boss splash coords) when displaced!
+    if (target.intent && (movedX !== 0 || movedY !== 0)) {
+      target.intent = {
+        ...target.intent,
+        targetX: target.intent.targetX + movedX,
+        targetY: target.intent.targetY + movedY,
+        splashCoords: target.intent.splashCoords?.map((c) => ({
+          x: c.x + movedX,
+          y: c.y + movedY,
+        })),
+      };
+    }
+
+    // Trigger any trap, zone capture, flag pickup, or active storm at destination tile
+    if (movedX !== 0 || movedY !== 0) {
+      const trapRes = applyTileEntryEffects(
+        target,
+        tiles[target.y][target.x],
+        tiles,
+        turn,
+        popups,
+        events,
+        banterCues,
+        true
+      );
+      killsAdded += trapRes.killsAdded;
+    }
+
+    if (target.hp > 0 && pushRes.collisionType !== 'NONE') {
+      didCollide = true;
+      collisionsAdded++;
+
+      if (pushRes.collisionType === 'VOLATILE_POD' && pushRes.collisionCoord) {
+        const blast = detonateVolatilePod(
+          pushRes.collisionCoord.x,
+          pushRes.collisionCoord.y,
+          units,
+          tiles,
+          turn,
+          popups,
+          events
+        );
+        collisionsAdded += blast.collisionsAdded;
+        killsAdded += blast.killsAdded;
+      } else {
+        target.hp = Math.max(0, target.hp - pushRes.bonusDamage);
+
+        if (pushRes.collisionType === 'MONOLITH') {
+          popups.push({
+            id: makeId('pop'),
+            x: target.x,
+            y: target.y,
+            text: `Monolith Smash -${pushRes.bonusDamage}`,
+            tone: 'push',
+          });
+          events.push({
+            id: makeId('evt'),
+            turn,
+            text: `${target.name} slammed into a Monolith (+${pushRes.bonusDamage} collision dmg).`,
+            tone: 'player',
+          });
+        } else if (pushRes.collisionType === 'UNIT') {
+          const blocker = getUnitAt(units, target.x + vec.x, target.y + vec.y);
+          if (blocker) {
+            blocker.hp = Math.max(0, blocker.hp - 1);
+            popups.push({
+              id: makeId('pop'),
+              x: blocker.x,
+              y: blocker.y,
+              text: 'Impact -1',
+              tone: 'push',
+            });
+            if (blocker.hp === 0 && blocker.faction === 'ENEMY') killsAdded++;
+          }
+          popups.push({
+            id: makeId('pop'),
+            x: target.x,
+            y: target.y,
+            text: 'Impact -1',
+            tone: 'push',
+          });
+          events.push({
+            id: makeId('evt'),
+            turn,
+            text: `${target.name} collided into ${blocker ? blocker.name : 'a construct'} (+1 dmg).`,
+            tone: 'player',
+          });
+        } else if (pushRes.collisionType === 'EDGE') {
+          popups.push({
+            id: makeId('pop'),
+            x: target.x,
+            y: target.y,
+            text: 'Wall Slam -1',
+            tone: 'push',
+          });
+        } else if (pushRes.collisionType === 'BEACON' && pushRes.collisionCoord) {
+          const bTile = tiles[pushRes.collisionCoord.y]?.[pushRes.collisionCoord.x];
+          if (bTile && bTile.terrain === 'BEACON') {
+            bTile.beaconHp = Math.max(0, (bTile.beaconHp ?? 4) - 1);
+            if (bTile.beaconHp === 0) bTile.terrain = 'PLAIN';
+          }
+          popups.push({
+            id: makeId('pop'),
+            x: target.x,
+            y: target.y,
+            text: 'Beacon Slam -1',
+            tone: 'push',
+          });
+        } else if (pushRes.collisionType === 'SHRINE') {
+          const shrineTile = tiles[target.y + vec.y]?.[target.x + vec.x];
+          if (shrineTile && shrineTile.terrain === 'SHRINE') {
+            if (shrineTile.shrineShielded) {
+              shrineTile.shrineShielded = false;
+            } else {
+              shrineTile.shrineHp = Math.max(0, (shrineTile.shrineHp ?? 4) - 1);
+            }
+          }
+          popups.push({
+            id: makeId('pop'),
+            x: target.x,
+            y: target.y,
+            text: 'Plinth Slam -1',
+            tone: 'push',
+          });
+        }
+      }
+    } else if (movedX !== 0 || movedY !== 0) {
+      popups.push({
+        id: makeId('pop'),
+        x: target.x,
+        y: target.y,
+        text: ability.pullDistance ? 'Pulled' : 'Pushed',
+        tone: 'push',
+      });
+    }
+  }
+
+  if (target.hp <= 0) {
+    handleCarrierDroppedFlag(target, tiles, popups, events, turn);
+    if (!popups.some((p) => p.text === 'Ember Mine -3!' || p.text === 'Storm -2!')) {
+      killsAdded++;
+      events.push({
+        id: makeId('evt'),
+        turn,
+        text: `${target.name} was dismantled.`,
+        tone: 'player',
+      });
+    }
+  }
+
+  const isCriticalHit =
+    didCollide || killsAdded > 0 || rawDmg >= 3 || markBonus > 0;
+  if (isCriticalHit) {
+    banterCues.push({
+      unitId: attacker.id,
+      x: attacker.x,
+      y: attacker.y,
+      trigger: 'CRITICAL_ATTACK',
+    });
+  }
+  if (target.hp > 0 && rawDmg > 0 && !banterCues.some((c) => c.unitId === target.id)) {
+    banterCues.push({
+      unitId: target.id,
+      x: target.x,
+      y: target.y,
+      trigger: 'TAKING_DAMAGE',
+    });
+  }
+
+  // Optional Whirlwind Cleave AoE hit on remaining enemies adjacent to attacker
+  if (ability.aoeAdjacentCaster) {
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const [dx, dy] of dirs) {
+      const nx = attacker.x + dx;
+      const ny = attacker.y + dy;
+      if (!inBounds(nx, ny) || (nx === targetX && ny === targetY)) continue;
+      const sweepTarget = getUnitAt(units, nx, ny);
+      if (sweepTarget && sweepTarget.faction === 'ENEMY' && sweepTarget.hp > 0) {
+        const sDmg = Math.max(1, ability.damage - sweepTarget.armor);
+        sweepTarget.hp = Math.max(0, sweepTarget.hp - sDmg);
+        popups.push({
+          id: makeId('pop'),
+          x: sweepTarget.x,
+          y: sweepTarget.y,
+          text: `Cleave -${sDmg}`,
+          tone: 'damage',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${attacker.name}'s ${ability.name} cleaved ${sweepTarget.name} for ${sDmg} dmg.`,
+          tone: 'player',
+        });
+        if (sweepTarget.hp > 0 && ability.pushDistance > 0) {
+          const pushRes = previewPush(sweepTarget, dx, dy, ability.pushDistance, tiles, units);
+          const mX = pushRes.finalX - sweepTarget.x;
+          const mY = pushRes.finalY - sweepTarget.y;
+          sweepTarget.x = pushRes.finalX;
+          sweepTarget.y = pushRes.finalY;
+          if (pushRes.instantKill) {
+            sweepTarget.hp = 0;
+            sweepTarget.intent = null;
+            didCollide = true;
+            collisionsAdded++;
+            killsAdded++;
+          } else if (mX !== 0 || mY !== 0) {
+            if (sweepTarget.intent) {
+              sweepTarget.intent = {
+                ...sweepTarget.intent,
+                targetX: sweepTarget.intent.targetX + mX,
+                targetY: sweepTarget.intent.targetY + mY,
+                splashCoords: sweepTarget.intent.splashCoords?.map((c) => ({
+                  x: c.x + mX,
+                  y: c.y + mY,
+                })),
+              };
+            }
+            const tRes = applyTileEntryEffects(
+              sweepTarget,
+              tiles[sweepTarget.y][sweepTarget.x],
+              tiles,
+              turn,
+              popups,
+              events,
+              banterCues,
+              true
+            );
+            killsAdded += tRes.killsAdded;
+          }
+        }
+        if (sweepTarget.hp === 0) {
+          sweepTarget.intent = null;
+          killsAdded++;
+        }
+      }
+    }
+  }
+
+  return {
+    units: units.filter((u) => u.hp > 0),
+    tiles,
+    popups,
+    events,
+    banterCues,
+    collisionsAdded,
+    killsAdded,
+    didCollide,
+    didHeal,
+  };
+}
+
+export function computeBossSplashCoords(
+  attackerX: number,
+  attackerY: number,
+  targetX: number,
+  targetY: number,
+  pattern: BossSplashPattern
+): GridCoord[] {
+  const candidates: GridCoord[] = [];
+  if (pattern === 'LINE_3') {
+    const dx = targetX - attackerX;
+    const dy = targetY - attackerY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      candidates.push({ x: targetX, y: targetY - 1 }, { x: targetX, y: targetY + 1 });
+    } else {
+      candidates.push({ x: targetX - 1, y: targetY }, { x: targetX + 1, y: targetY });
+    }
+  } else if (pattern === 'CROSS_4') {
+    candidates.push(
+      { x: targetX + 1, y: targetY },
+      { x: targetX - 1, y: targetY },
+      { x: targetX, y: targetY + 1 },
+      { x: targetX, y: targetY - 1 }
+    );
+  } else {
+    // NOVA_8: 4 orthogonal + 2 flanking diagonals around target
+    candidates.push(
+      { x: targetX + 1, y: targetY },
+      { x: targetX - 1, y: targetY },
+      { x: targetX, y: targetY + 1 },
+      { x: targetX, y: targetY - 1 },
+      { x: targetX - 1, y: targetY - 1 },
+      { x: targetX - 1, y: targetY + 1 }
+    );
+  }
+
+  const seen = new Set<string>([`${targetX},${targetY}`, `${attackerX},${attackerY}`]);
+  const valid: GridCoord[] = [];
+  for (const c of candidates) {
+    const key = `${c.x},${c.y}`;
+    if (inBounds(c.x, c.y) && !seen.has(key)) {
+      seen.add(key);
+      valid.push(c);
+    }
+  }
+  return valid;
+}
+
+export function executeSingleEnemyIntent(
+  enemyId: string,
+  unitsIn: Unit[],
+  tilesIn: Tile[][],
+  turn: number
+): {
+  units: Unit[];
+  tiles: Tile[][];
+  popups: FloatingPopup[];
+  events: CombatEvent[];
+  banterCues: BanterCue[];
+} {
+  const units = unitsIn.map((u) => ({ ...u }));
+  const tiles = tilesIn.map((row) => row.map((t) => ({ ...t })));
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+  const banterCues: BanterCue[] = [];
+
+  const enemy = units.find((u) => u.id === enemyId);
+  if (!enemy || enemy.hp <= 0 || !enemy.intent) {
+    return { units, tiles, popups, events, banterCues };
+  }
+
+  const { targetX, targetY, damage, pushDistance, label, splashCoords = [] } = enemy.intent;
+  enemy.intent = null;
+
+  const impactPoints: Array<{ x: number; y: number; isSplash: boolean }> = [
+    { x: targetX, y: targetY, isSplash: false },
+  ];
+  for (const sc of splashCoords) {
+    if (!impactPoints.some((p) => p.x === sc.x && p.y === sc.y)) {
+      impactPoints.push({ x: sc.x, y: sc.y, isSplash: true });
+    }
+  }
+
+  let anyHit = false;
+  for (const pt of impactPoints) {
+    if (!inBounds(pt.x, pt.y)) {
+      if (!pt.isSplash) {
+        popups.push({
+          id: makeId('pop'),
+          x: enemy.x,
+          y: enemy.y,
+          text: 'Missed!',
+          tone: 'push',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${enemy.name}'s ${label} missed off the edge.`,
+          tone: 'neutral',
+        });
+      }
+      continue;
+    }
+
+    const tileDmg = pt.isSplash
+      ? enemy.bossId === 'PRISM_ARCHON'
+        ? damage
+        : Math.max(1, damage - 1)
+      : damage;
+
+    const tile = tiles[pt.y][pt.x];
+    const occupant = getUnitAt(units, pt.x, pt.y);
+
+    if (tile.terrain === 'VOLATILE_POD') {
+      anyHit = true;
+      detonateVolatilePod(pt.x, pt.y, units, tiles, turn, popups, events);
+      continue;
+    }
+
+    if (tile.terrain === 'SHRINE' && (tile.shrineHp ?? 0) > 0) {
+      anyHit = true;
+      if (tile.shrineShielded) {
+        tile.shrineShielded = false;
+        popups.push({
+          id: makeId('pop'),
+          x: pt.x,
+          y: pt.y,
+          text: 'Shield Blocked!',
+          tone: 'shield',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `Sunpetal Shield absorbed ${enemy.name}'s ${label} on the Sanctuary Plinth.`,
+          tone: 'objective',
+        });
+      } else {
+        tile.shrineHp = Math.max(0, (tile.shrineHp ?? 4) - tileDmg);
+        popups.push({
+          id: makeId('pop'),
+          x: pt.x,
+          y: pt.y,
+          text: `Plinth -${tileDmg}`,
+          tone: 'damage',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${enemy.name} struck a Sanctuary Plinth for ${tileDmg} dmg!`,
+          tone: 'enemy',
+        });
+        if (!pt.isSplash && tileDmg >= 3) {
+          banterCues.push({
+            unitId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            trigger: 'CRITICAL_ATTACK',
+          });
+        }
+      }
+      continue;
+    }
+
+    if (occupant) {
+      anyHit = true;
+      if (occupant.shielded) {
+        occupant.shielded = false;
+        popups.push({
+          id: makeId('pop'),
+          x: pt.x,
+          y: pt.y,
+          text: 'Shield Blocked!',
+          tone: 'shield',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${occupant.name}'s shield blocked ${enemy.name}'s ${label}.`,
+          tone: 'player',
+        });
+        banterCues.push({
+          unitId: occupant.id,
+          x: occupant.x,
+          y: occupant.y,
+          trigger: 'SUPPORT_OR_TRAP',
+        });
+      } else {
+        const coverArmor = tile.terrain === 'BLOSSOM' ? 1 : 0;
+        const dmg = Math.max(1, tileDmg - occupant.armor - coverArmor);
+        occupant.hp = Math.max(0, occupant.hp - dmg);
+        popups.push({
+          id: makeId('pop'),
+          x: pt.x,
+          y: pt.y,
+          text: pt.isSplash ? `Splash -${dmg}` : `-${dmg}`,
+          tone: 'damage',
+        });
+        events.push({
+          id: makeId('evt'),
+          turn,
+          text: `${enemy.name}'s ${label}${pt.isSplash ? ' (splash)' : ''} hit ${occupant.name} for ${dmg} dmg.`,
+          tone: occupant.faction === 'ENEMY' ? 'player' : 'enemy',
+        });
+
+        const activePush = pt.isSplash ? 0 : pushDistance;
+        if (occupant.hp > 0 && activePush > 0) {
+          const vec = computePushVector(enemy.x, enemy.y, occupant.x, occupant.y);
+          const pushRes = previewPush(occupant, vec.x, vec.y, activePush, tiles, units);
+          occupant.x = pushRes.finalX;
+          occupant.y = pushRes.finalY;
+          if (pushRes.instantKill) {
+            occupant.hp = 0;
+          } else if (pushRes.collisionType === 'VOLATILE_POD' && pushRes.collisionCoord) {
+            detonateVolatilePod(
+              pushRes.collisionCoord.x,
+              pushRes.collisionCoord.y,
+              units,
+              tiles,
+              turn,
+              popups,
+              events
+            );
+          } else {
+            applyTileEntryEffects(
+              occupant,
+              tiles[occupant.y][occupant.x],
+              tiles,
+              turn,
+              popups,
+              events,
+              banterCues,
+              true
+            );
+          }
+        }
+
+        if (occupant.hp <= 0) {
+          handleCarrierDroppedFlag(occupant, tiles, popups, events, turn);
+        }
+
+        if (occupant.hp > 0 && dmg > 0 && !banterCues.some((c) => c.unitId === occupant.id)) {
+          banterCues.push({
+            unitId: occupant.id,
+            x: occupant.x,
+            y: occupant.y,
+            trigger: 'TAKING_DAMAGE',
+          });
+        }
+        if (!pt.isSplash && (dmg >= 3 || occupant.hp === 0)) {
+          banterCues.push({
+            unitId: enemy.id,
+            x: enemy.x,
+            y: enemy.y,
+            trigger: 'CRITICAL_ATTACK',
+          });
+        }
+      }
+    }
+  }
+
+  if (!anyHit && inBounds(targetX, targetY)) {
+    popups.push({
+      id: makeId('pop'),
+      x: targetX,
+      y: targetY,
+      text: 'Whiffed',
+      tone: 'neutral' as unknown as 'push',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${enemy.name}'s ${label} hit empty stone.`,
+      tone: 'neutral',
+    });
+  }
+
+  return {
+    units: units.filter((u) => u.hp > 0),
+    tiles,
+    popups,
+    events,
+    banterCues,
+  };
+}
+
+export function totalShrineHp(tiles: Tile[][]): number {
+  let sum = 0;
+  for (const row of tiles) {
+    for (const t of row) {
+      if (t.terrain === 'SHRINE') {
+        sum += t.shrineHp ?? 0;
+      }
+    }
+  }
+  return sum;
+}
+
+export function totalBeaconHp(tiles: Tile[][]): number {
+  let sum = 0;
+  for (const row of tiles) {
+    for (const t of row) {
+      if (t.terrain === 'BEACON') {
+        sum += t.beaconHp ?? 0;
+      }
+    }
+  }
+  return sum;
+}
+
+export function countActiveBeacons(tiles: Tile[][]): { alive: number; total: number } {
+  let alive = 0;
+  let total = 0;
+  for (const row of tiles) {
+    for (const t of row) {
+      if (t.terrain === 'BEACON' || (t.beaconMaxHp ?? 0) > 0) {
+        total++;
+        if (t.terrain === 'BEACON' && (t.beaconHp ?? 0) > 0) alive++;
+      }
+    }
+  }
+  return { alive, total };
+}
+
+export function countControlledZones(tiles: Tile[][]): {
+  player: number;
+  enemy: number;
+  neutral: number;
+  total: number;
+  owners: Record<'A' | 'B' | 'C', Faction | 'NEUTRAL' | null>;
+} {
+  let player = 0;
+  let enemy = 0;
+  let neutral = 0;
+  let total = 0;
+  const owners: Record<'A' | 'B' | 'C', Faction | 'NEUTRAL' | null> = {
+    A: null,
+    B: null,
+    C: null,
+  };
+  for (const row of tiles) {
+    for (const t of row) {
+      if (isZoneTerrain(t.terrain)) {
+        total++;
+        const owner = t.zoneOwner ?? 'NEUTRAL';
+        if (owner === 'PLAYER') player++;
+        else if (owner === 'ENEMY') enemy++;
+        else neutral++;
+        if (t.terrain === 'ZONE_A') owners.A = owner;
+        if (t.terrain === 'ZONE_B') owners.B = owner;
+        if (t.terrain === 'ZONE_C') owners.C = owner;
+      }
+    }
+  }
+  return { player, enemy, neutral, total, owners };
+}
+
+export function getFlagStatus(
+  units: Unit[],
+  tiles: Tile[][]
+): {
+  carrier: Unit | null;
+  flagCoord: GridCoord | null;
+  extracted: boolean;
+} {
+  const carrier =
+    units.find((u) => u.faction === 'PLAYER' && u.hp > 0 && u.carryingFlag) ?? null;
+  if (carrier) {
+    const onExtract = tiles[carrier.y]?.[carrier.x]?.terrain === 'EXTRACT_ZONE';
+    return {
+      carrier,
+      flagCoord: { x: carrier.x, y: carrier.y },
+      extracted: onExtract,
+    };
+  }
+  for (const row of tiles) {
+    for (const t of row) {
+      if (t.hasFlag) {
+        return {
+          carrier: null,
+          flagCoord: { x: t.x, y: t.y },
+          extracted: false,
+        };
+      }
+    }
+  }
+  return { carrier: null, flagCoord: null, extracted: false };
+}
+
+export function applyBattleRoyaleStormDamage(
+  unitsIn: Unit[],
+  tiles: Tile[][],
+  turn: number
+): {
+  units: Unit[];
+  tiles: Tile[][];
+  popups: FloatingPopup[];
+  events: CombatEvent[];
+  banterCues: BanterCue[];
+  enemyKills: number;
+} {
+  const units = unitsIn.map((u) => ({ ...u }));
+  const nextTiles = tiles.map((row) => row.map((t) => ({ ...t })));
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+  const banterCues: BanterCue[] = [];
+  let enemyKills = 0;
+
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    const tile = nextTiles[u.y]?.[u.x];
+    if (!tile || tile.stormState !== 'ACTIVE') continue;
+
+    if (u.shielded) {
+      u.shielded = false;
+      popups.push({
+        id: makeId('pop'),
+        x: u.x,
+        y: u.y,
+        text: 'Storm! Shield Lost',
+        tone: 'shield',
+      });
+    } else {
+      u.hp = Math.max(0, u.hp - 2);
+      popups.push({
+        id: makeId('pop'),
+        x: u.x,
+        y: u.y,
+        text: 'Storm -2',
+        tone: 'damage',
+      });
+      if (u.hp === 0) {
+        if (u.faction === 'ENEMY') enemyKills++;
+        u.intent = null;
+        handleCarrierDroppedFlag(u, nextTiles, popups, events, turn);
+      } else {
+        banterCues.push({
+          unitId: u.id,
+          x: u.x,
+          y: u.y,
+          trigger: 'TAKING_DAMAGE',
+        });
+      }
+    }
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${u.name} took Abyssal Storm damage at ${String.fromCharCode(65 + u.x)}${u.y + 1}!`,
+      tone: u.faction === 'ENEMY' ? 'player' : 'enemy',
+    });
+  }
+
+  return {
+    units: units.filter((u) => u.hp > 0),
+    tiles: nextTiles,
+    popups,
+    events,
+    banterCues,
+    enemyKills,
+  };
+}
+
+export function canTameTarget(
+  playerUnit: Unit,
+  target: Unit,
+  ep: number
+): { ok: boolean; reason?: string } {
+  if (playerUnit.faction !== 'PLAYER' || playerUnit.hasActed) {
+    return { ok: false, reason: 'Construct has already acted.' };
+  }
+  if (ep < 1) {
+    return { ok: false, reason: 'Requires 1 EP to Tame.' };
+  }
+  if (manhattan(playerUnit.x, playerUnit.y, target.x, target.y) !== 1) {
+    return { ok: false, reason: 'Must be adjacent to Tame.' };
+  }
+  if (target.isWild) {
+    return { ok: true };
+  }
+  if (target.isPrize) {
+    if (target.hp < target.maxHp / 2) {
+      return { ok: true };
+    }
+    return { ok: false, reason: 'Reduce Prize below half HP first.' };
+  }
+  return { ok: false, reason: 'Only Wild or Prize constructs can be Tamed.' };
+}
+
+export function resolveTameTarget(
+  tamerId: string,
+  targetId: string,
+  unitsIn: Unit[],
+  turn: number
+): {
+  units: Unit[];
+  tamedUnit: Unit | null;
+  popups: FloatingPopup[];
+  events: CombatEvent[];
+} {
+  const units = unitsIn.map((u) => ({ ...u }));
+  const tamer = units.find((u) => u.id === tamerId);
+  const target = units.find((u) => u.id === targetId);
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+
+  if (!tamer || !target) {
+    return { units, tamedUnit: null, popups, events };
+  }
+
+  tamer.hasActed = true;
+  target.hp = 0;
+  target.intent = null;
+
+  popups.push({
+    id: makeId('pop'),
+    x: target.x,
+    y: target.y,
+    text: target.isPrize ? 'Prize Stolen!' : 'Tamed!',
+    tone: 'heal',
+  });
+
+  events.push({
+    id: makeId('evt'),
+    turn,
+    text: target.isPrize
+      ? `${tamer.name} captured rival Prize ${target.name}! Clan Grudge increased.`
+      : `${tamer.name} tamed wild ${target.name} for the Kennel.`,
+    tone: 'objective',
+  });
+
+  return {
+    units: units.filter((u) => u.hp > 0),
+    tamedUnit: target,
+    popups,
+    events,
+  };
+}
+
+export function moveAndTelegraphEnemies(
+  unitsIn: Unit[],
+  tiles: Tile[][],
+  turn = 1,
+  trapPopupsOut?: FloatingPopup[],
+  trapEventsOut?: CombatEvent[],
+  trapBanterOut?: BanterCue[],
+  operationType: OperationType = 'DEFENSE'
+): Unit[] {
+  const units = unitsIn.map((u) => ({ ...u, rooted: false }));
+
+  const shrines: Array<GridCoord & { hp: number }> = [];
+  const zonesToContest: GridCoord[] = [];
+  let flagCoord: GridCoord | null = null;
+
+  for (let y = 0; y < GRID_ROWS; y++) {
+    for (let x = 0; x < GRID_COLS; x++) {
+      const tile = tiles[y][x];
+      if (tile.terrain === 'SHRINE' && (tile.shrineHp ?? 0) > 0) {
+        shrines.push({ x, y, hp: tile.shrineHp ?? 4 });
+      }
+      if (isZoneTerrain(tile.terrain) && tile.zoneOwner !== 'ENEMY') {
+        zonesToContest.push({ x, y });
+      }
+      if (tile.hasFlag) {
+        flagCoord = { x, y };
+      }
+    }
+  }
+
+  for (const enemy of units) {
+    if (enemy.faction !== 'ENEMY' || enemy.hp <= 0) continue;
+
+    const ability = enemy.abilities[0];
+    const playerUnits = units.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
+    const playerTargets = playerUnits.map((u) => ({
+      x: u.x,
+      y: u.y,
+      priority:
+        operationType === 'CAPTURE_FLAG' && u.carryingFlag
+          ? 3.5
+          : shrines.length === 0
+          ? 2.2
+          : enemy.clanId === 'PRISM_AERIE'
+          ? 1.5
+          : 1,
+    }));
+    const shrineTargets = shrines.map((s) => ({
+      x: s.x,
+      y: s.y,
+      priority:
+        enemy.clanId === 'CINDER_PACK'
+          ? 2 + (4 - s.hp) * 0.4 // Cinder Pack targets weakest Plinth
+          : 2,
+    }));
+    const allTargets = [...shrineTargets, ...playerTargets];
+
+    if (allTargets.length === 0) {
+      enemy.intent = null;
+      continue;
+    }
+
+    const reachable = [
+      { x: enemy.x, y: enemy.y },
+      ...getReachableTiles({ ...enemy, hasMoved: false }, tiles, units),
+    ];
+
+    const isArtilleryRetreater =
+      enemy.unitClass === 'DRONE' || enemy.clanId === 'PRISM_AERIE';
+
+    let bestPos: GridCoord = { x: enemy.x, y: enemy.y };
+    let bestIntent: EnemyIntent | null = null;
+    let bestScore = -Infinity;
+
+    for (const pos of reachable) {
+      const posTile = tiles[pos.y]?.[pos.x];
+      const stormPenalty =
+        posTile?.stormState === 'ACTIVE'
+          ? -95
+          : posTile?.stormState === 'WARNING'
+          ? -22
+          : 0;
+      const zoneBonus =
+        operationType === 'ZONE_CONTROL' && posTile && isZoneTerrain(posTile.terrain)
+          ? posTile.zoneOwner !== 'ENEMY'
+            ? 58
+            : 18
+          : 0;
+      const flagGuardBonus =
+        operationType === 'CAPTURE_FLAG' && flagCoord
+          ? Math.max(0, 14 - manhattan(pos.x, pos.y, flagCoord.x, flagCoord.y) * 3)
+          : 0;
+
+      const minPlayerDist = playerUnits.reduce(
+        (acc, pu) => Math.min(acc, manhattan(pos.x, pos.y, pu.x, pu.y)),
+        99
+      );
+      const retreatBonus =
+        isArtilleryRetreater && ability.maxRange >= 2
+          ? minPlayerDist >= 2
+            ? 25
+            : -40
+          : 0;
+
+      // Check if any target is in attack range from pos
+      for (const tgt of allTargets) {
+        const dist = manhattan(pos.x, pos.y, tgt.x, tgt.y);
+        if (dist >= ability.minRange && dist <= ability.maxRange) {
+          const score =
+            100 * tgt.priority +
+            retreatBonus +
+            zoneBonus +
+            flagGuardBonus +
+            stormPenalty -
+            manhattan(enemy.x, enemy.y, pos.x, pos.y);
+          if (score > bestScore) {
+            bestScore = score;
+            bestPos = pos;
+            bestIntent = {
+              targetX: tgt.x,
+              targetY: tgt.y,
+              damage: ability.damage,
+              pushDistance: ability.pushDistance,
+              label: ability.name,
+            };
+          }
+        }
+      }
+
+      // Otherwise move closer to nearest target or contested zone
+      if (bestScore < 50) {
+        for (const tgt of allTargets) {
+          const distToTarget = manhattan(pos.x, pos.y, tgt.x, tgt.y);
+          const distToZone =
+            operationType === 'ZONE_CONTROL' && zonesToContest.length > 0
+              ? zonesToContest.reduce(
+                  (acc, z) => Math.min(acc, manhattan(pos.x, pos.y, z.x, z.y)),
+                  99
+                )
+              : 0;
+          const score =
+            -distToTarget * 10 -
+            distToZone * 8 +
+            tgt.priority +
+            retreatBonus * 0.25 +
+            zoneBonus +
+            flagGuardBonus +
+            stormPenalty;
+          if (score > bestScore) {
+            bestScore = score;
+            bestPos = pos;
+          }
+        }
+      }
+    }
+
+    const moved = bestPos.x !== enemy.x || bestPos.y !== enemy.y;
+    enemy.x = bestPos.x;
+    enemy.y = bestPos.y;
+    if (bestIntent && enemy.isBoss && enemy.splashPattern) {
+      bestIntent.splashCoords = computeBossSplashCoords(
+        enemy.x,
+        enemy.y,
+        bestIntent.targetX,
+        bestIntent.targetY,
+        enemy.splashPattern
+      );
+    }
+    enemy.intent = bestIntent;
+
+    // Trigger concealed trap or claim Control Zone upon repositioning
+    const destTile = tiles[enemy.y]?.[enemy.x];
+    if (moved && destTile && (destTile.trap || isZoneTerrain(destTile.terrain))) {
+      const localPopups: FloatingPopup[] = [];
+      const localEvents: CombatEvent[] = [];
+      applyTileEntryEffects(
+        enemy,
+        destTile,
+        tiles,
+        turn,
+        localPopups,
+        localEvents,
+        trapBanterOut
+      );
+      if (trapPopupsOut) trapPopupsOut.push(...localPopups);
+      if (trapEventsOut) trapEventsOut.push(...localEvents);
+    }
+  }
+
+  return units.filter((u) => u.hp > 0);
+}

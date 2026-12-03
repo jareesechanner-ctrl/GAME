@@ -1,0 +1,3361 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Volume2, VolumeX, RotateCcw, Pause, Undo2 } from 'lucide-react';
+import {
+  AbilitySpec,
+  BattleStoryBeat,
+  ClanId,
+  CombatEvent,
+  CombatVfx,
+  CompanionRecord,
+  CouncilFront,
+  DefenseHistoryEntry,
+  Difficulty,
+  FloatingPopup,
+  GameScreenState,
+  GridCoord,
+  MissionConfig,
+  MoveSnapshot,
+  OperationType,
+  PrebasePlan,
+  ReconState,
+  SolverPlanResult,
+  StrikeDoctrine,
+  TerritoryNode,
+  Tile,
+  TrainingDrillSpec,
+  TrialAttemptTelemetry,
+  TrialCaseSpec,
+  TurnForecast,
+  Unit,
+  UnitBanterBubble,
+} from './types/game';
+import {
+  MISSIONS,
+  createEnemyUnit,
+  createPlayerUnit,
+  createUnitFromCompanion,
+} from './data/missions';
+import {
+  BOND_UPGRADE_COSTS,
+  INITIAL_COMPANIONS,
+  INITIAL_TERRITORIES,
+  deriveOffspringVoice,
+} from './data/campaign';
+import {
+  BOSS_ENCOUNTER_CONFIGS,
+  CLAN_PROFILES,
+  generateSeededRaidMission,
+  getActBossForSeason,
+} from './data/clans';
+import { getBanterSpeakerName, pickUnitBanterLine } from './data/banter';
+import {
+  clearPersistedCampaign,
+  loadPersistedState,
+  savePersistedState,
+} from './utils/storage';
+import {
+  BanterCue,
+  GRID_COLS,
+  GRID_ROWS,
+  applyBattleRoyaleStormDamage,
+  applyTileEntryEffects,
+  buildGridFromMission,
+  countActiveBeacons,
+  countControlledZones,
+  executeSingleEnemyIntent,
+  getFlagStatus,
+  getReachableTiles,
+  getTargetableTiles,
+  getUnitAt,
+  isWalkableTerrain,
+  makeId,
+  moveAndTelegraphEnemies,
+  resolvePlayerAbility,
+  resolveTameTarget,
+  totalBeaconHp,
+  totalShrineHp,
+  updateBattleRoyaleStormTiles,
+} from './utils/tactics';
+import { solveBoardTurn } from './utils/solver';
+import { createSeededRng } from './utils/rng';
+import { soundEngine } from './utils/sound';
+import { TitleScreen } from './components/TitleScreen';
+import { TacticalBoard, WaveEdgeMarker } from './components/TacticalBoard';
+import { UnitInspector } from './components/UnitInspector';
+import { GameOverModal } from './components/GameOverModal';
+import { ForecastModal } from './components/ForecastModal';
+import { DebriefModal } from './components/DebriefModal';
+import { DrillDebriefModal } from './components/DrillDebriefModal';
+import { PrebaseSetupPanel, PrebaseTool } from './components/PrebaseSetupPanel';
+import { CampaignMap } from './components/CampaignMap';
+import { KennelView } from './components/KennelView';
+import { TrialResultsView } from './components/TrialResultsView';
+import { BaseCampView } from './components/BaseCampView';
+import { BattleGuideBanner } from './components/BattleGuideBanner';
+
+type TurnPhase = 'PLAYER_TURN' | 'ENEMY_TURN';
+type RunMode = 'SKIRMISH' | 'CAMPAIGN' | 'TRIAL' | 'DRILL';
+
+const EMPTY_RECON: ReconState = {
+  tier1Units: false,
+  tier2Weights: false,
+  tier3Timing: false,
+  tier4CounterHabit: false,
+};
+
+const INITIAL_GRUDGE: Record<ClanId, number> = {
+  SUNPETAL_KIN: 0,
+  CINDER_PACK: 0,
+  PRISM_AERIE: 0,
+  STONEHIDE_BASTION: 0,
+  HOLLOW_COURT: 0,
+};
+
+export default function App() {
+  const [initialSave] = useState(() => loadPersistedState());
+
+  const [screenState, setScreenState] = useState<GameScreenState>('TITLE_MENU');
+  const [runMode, setRunMode] = useState<RunMode>('SKIRMISH');
+  const [selectedMissionId, setSelectedMissionId] = useState<string>(
+    initialSave?.selectedMissionId ?? MISSIONS[0].id
+  );
+  const [difficulty, setDifficulty] = useState<Difficulty>(
+    initialSave?.difficulty ?? 'Standard'
+  );
+  const [completedMissionIds, setCompletedMissionIds] = useState<string[]>(
+    initialSave?.completedMissionIds ?? []
+  );
+  const [muted, setMuted] = useState<boolean>(false);
+
+  // Campaign Meta State
+  const [campaignStarted, setCampaignStarted] = useState<boolean>(
+    initialSave?.hasSavedCampaign ?? false
+  );
+  const [season, setSeason] = useState<number>(initialSave?.season ?? 1);
+  const [sunpetals, setSunpetals] = useState<number>(initialSave?.sunpetals ?? 6);
+  const [shards, setShards] = useState<number>(initialSave?.shards ?? 4);
+  const [territories, setTerritories] = useState<TerritoryNode[]>(
+    initialSave?.territories && initialSave.territories.length > 0
+      ? initialSave.territories
+      : INITIAL_TERRITORIES
+  );
+  const [grudge, setGrudge] = useState<Record<ClanId, number>>(
+    initialSave?.grudge ?? INITIAL_GRUDGE
+  );
+  const [kennel, setKennel] = useState<CompanionRecord[]>(
+    initialSave?.kennel && initialSave.kennel.length > 0
+      ? initialSave.kennel
+      : INITIAL_COMPANIONS
+  );
+  const [deployedCompanionIds, setDeployedCompanionIds] = useState<string[]>(
+    initialSave?.deployedIds && initialSave.deployedIds.length > 0
+      ? initialSave.deployedIds
+      : INITIAL_COMPANIONS.map((c) => c.id)
+  );
+  const [defenseHistory, setDefenseHistory] = useState<DefenseHistoryEntry[]>(
+    initialSave?.defenseHistory ?? []
+  );
+  const [campaignSubView, setCampaignSubView] = useState<
+    'MAP' | 'COUNCIL' | 'RECON' | 'SPOILS' | 'EPILOGUE'
+  >(() => {
+    const savedView = initialSave?.campaignSubView;
+    if (savedView === 'RECON' && !initialSave?.selectedFront) return 'MAP';
+    if (savedView === 'SPOILS' && !initialSave?.lastSpoilsReport) return 'MAP';
+    return savedView ?? 'MAP';
+  });
+  const [councilFronts, setCouncilFronts] = useState<CouncilFront[]>(
+    initialSave?.councilFronts ?? []
+  );
+  const [selectedFront, setSelectedFront] = useState<CouncilFront | null>(
+    initialSave?.selectedFront ?? null
+  );
+  const [selectedDoctrine, setSelectedDoctrine] = useState<StrikeDoctrine>(
+    initialSave?.selectedDoctrine ?? 'AMBUSH_MINES'
+  );
+  const [recon, setRecon] = useState<ReconState>(initialSave?.recon ?? EMPTY_RECON);
+  const [finalChoice, setFinalChoice] = useState<'RESEED' | 'HARVEST' | null>(
+    initialSave?.finalChoice ?? null
+  );
+  const [lastSpoilsReport, setLastSpoilsReport] = useState<{
+    gainedSunpetals: number;
+    gainedShards: number;
+    bossRewardNote?: string;
+    territoryResolutions: Array<{
+      territoryName: string;
+      garrison: number;
+      threat: number;
+      held: boolean;
+    }>;
+  } | null>(initialSave?.lastSpoilsReport ?? null);
+
+  // Base Camp Training Drills & Story State
+  const [completedDrillIds, setCompletedDrillIds] = useState<string[]>(
+    initialSave?.completedDrillIds ?? []
+  );
+  const [drillBestGrades, setDrillBestGrades] = useState<
+    Record<string, 'OPTIMAL' | 'CLEARED'>
+  >(initialSave?.drillBestGrades ?? {});
+  const [claimedDrillBonusIds, setClaimedDrillBonusIds] = useState<string[]>(
+    initialSave?.claimedDrillBonusIds ?? []
+  );
+  const [activeDrill, setActiveDrill] = useState<TrainingDrillSpec | null>(null);
+  const [drillDebriefBonusAwarded, setDrillDebriefBonusAwarded] = useState<boolean>(false);
+  const [baseCampReturnTo, setBaseCampReturnTo] = useState<'TITLE_MENU' | 'CAMPAIGN_MAP'>(
+    'TITLE_MENU'
+  );
+  const [baseCampInitialTab, setBaseCampInitialTab] = useState<'DRILLS' | 'CHRONICLE'>(
+    'DRILLS'
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(
+    initialSave?.savedAt ?? null
+  );
+
+  // Prebase Defense & Trap State
+  const [prebasePlan, setPrebasePlan] = useState<PrebasePlan>({
+    fortificationBudget: 4,
+    spentPoints: 0,
+    shieldedShrineCoords: [],
+    monolithCoords: [],
+    emberMineCoords: [],
+    rootSnareCoords: [],
+    playerPositions: {},
+  });
+  const [prebaseTool, setPrebaseTool] = useState<PrebaseTool>('DEPLOY');
+  const [prebaseSelectedUnitId, setPrebaseSelectedUnitId] = useState<string | null>(null);
+  const [vanguardSurgeTurn1, setVanguardSurgeTurn1] = useState<boolean>(false);
+
+  // Trial Mode State
+  const [activeTrialCase, setActiveTrialCase] = useState<TrialCaseSpec | null>(null);
+  const [trialUndoCap, setTrialUndoCap] = useState<0 | 2>(2);
+  const [trialTelemetry, setTrialTelemetry] = useState<TrialAttemptTelemetry[]>(
+    initialSave?.trialTelemetry ?? []
+  );
+
+  // Active Match State
+  const [activeMission, setActiveMission] = useState<MissionConfig>(MISSIONS[0]);
+  const [activeSeed, setActiveSeed] = useState<number>(1001);
+  const [tiles, setTiles] = useState<Tile[][]>([]);
+  const [units, setUnits] = useState<Unit[]>([]);
+  const [turn, setTurn] = useState<number>(1);
+  const [turnPhase, setTurnPhase] = useState<TurnPhase>('PLAYER_TURN');
+  const [ep, setEp] = useState<number>(2);
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
+  const [activeAbility, setActiveAbility] = useState<AbilitySpec | null>(null);
+  const [hoveredCoord, setHoveredCoord] = useState<GridCoord | null>(null);
+  const [activeEnemyActingId, setActiveEnemyActingId] = useState<string | null>(null);
+  const [actingUnitId, setActingUnitId] = useState<string | null>(null);
+  const [hitUnitIds, setHitUnitIds] = useState<string[]>([]);
+  const [vfxList, setVfxList] = useState<CombatVfx[]>([]);
+  const [boardShakeTick, setBoardShakeTick] = useState<number>(0);
+  const [popups, setPopups] = useState<FloatingPopup[]>([]);
+  const [banterBubbles, setBanterBubbles] = useState<UnitBanterBubble[]>([]);
+  const [banterEnabled, setBanterEnabled] = useState<boolean>(true);
+  const [combatLog, setCombatLog] = useState<CombatEvent[]>([]);
+  const [undoStack, setUndoStack] = useState<MoveSnapshot[]>([]);
+  const [undoCountThisBattle, setUndoCountThisBattle] = useState<number>(0);
+  const [collisionsTriggered, setCollisionsTriggered] = useState<number>(0);
+  const [enemiesDefeated, setEnemiesDefeated] = useState<number>(0);
+
+  // Forecast, Story Beats & Debrief State
+  const [activeStoryBeat, setActiveStoryBeat] = useState<BattleStoryBeat | null>(null);
+  const triggeredStoryBeatIdsRef = useRef<Set<string>>(new Set());
+  const [forecastModalOpen, setForecastModalOpen] = useState<boolean>(false);
+  const [forecasts, setForecasts] = useState<TurnForecast[]>([]);
+  const [debriefVictory, setDebriefVictory] = useState<boolean>(false);
+  const [turn1Solver, setTurn1Solver] = useState<SolverPlanResult | null>(null);
+  const battleStartTimeRef = useRef<number>(Date.now());
+  const firstPlanTimeMsRef = useRef<number | null>(null);
+  const timersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const now = Date.now();
+    savePersistedState({
+      version: 1,
+      savedAt: now,
+      hasSavedCampaign: campaignStarted,
+      difficulty,
+      selectedMissionId,
+      completedMissionIds,
+      season,
+      sunpetals,
+      shards,
+      territories,
+      grudge,
+      kennel,
+      deployedIds: deployedCompanionIds,
+      defenseHistory,
+      finalChoice,
+      campaignSubView,
+      councilFronts,
+      selectedFront,
+      recon,
+      selectedDoctrine,
+      lastSpoilsReport,
+      completedDrillIds,
+      drillBestGrades,
+      claimedDrillBonusIds,
+      trialTelemetry,
+    });
+    setLastSavedAt(now);
+  }, [
+    campaignStarted,
+    difficulty,
+    selectedMissionId,
+    completedMissionIds,
+    season,
+    sunpetals,
+    shards,
+    territories,
+    grudge,
+    kennel,
+    deployedCompanionIds,
+    defenseHistory,
+    finalChoice,
+    campaignSubView,
+    councilFronts,
+    selectedFront,
+    recon,
+    selectedDoctrine,
+    lastSpoilsReport,
+    completedDrillIds,
+    drillBestGrades,
+    claimedDrillBonusIds,
+    trialTelemetry,
+  ]);
+
+  const clearScheduledTimers = useCallback(() => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => clearScheduledTimers();
+  }, [clearScheduledTimers]);
+
+  const pushPopups = useCallback((newPopups: FloatingPopup[]) => {
+    if (newPopups.length === 0) return;
+    setPopups((prev) => [...prev, ...newPopups]);
+    const id = window.setTimeout(() => {
+      const removeIds = new Set(newPopups.map((p) => p.id));
+      setPopups((prev) => prev.filter((p) => !removeIds.has(p.id)));
+    }, 1050);
+    timersRef.current.push(id);
+  }, []);
+
+  const triggerCombatJuice = useCallback(
+    (opts: {
+      vfx?: Omit<CombatVfx, 'id'>[];
+      actingId?: string | null;
+      hitIds?: string[];
+      shake?: boolean;
+    }) => {
+      if (opts.actingId) {
+        setActingUnitId(opts.actingId);
+        const t1 = window.setTimeout(() => setActingUnitId(null), 210);
+        timersRef.current.push(t1);
+      }
+      if (opts.hitIds && opts.hitIds.length > 0) {
+        setHitUnitIds(opts.hitIds);
+        const t2 = window.setTimeout(() => setHitUnitIds([]), 240);
+        timersRef.current.push(t2);
+      }
+      if (opts.shake) {
+        setBoardShakeTick((k) => k + 1);
+      }
+      if (opts.vfx && opts.vfx.length > 0) {
+        const created: CombatVfx[] = opts.vfx.map((v) => ({ ...v, id: makeId('vfx') }));
+        setVfxList((prev) => [...prev, ...created]);
+        const t3 = window.setTimeout(() => {
+          const dropIds = new Set(created.map((c) => c.id));
+          setVfxList((prev) => prev.filter((c) => !dropIds.has(c.id)));
+        }, 360);
+        timersRef.current.push(t3);
+      }
+    },
+    []
+  );
+
+  const pushBanterCues = useCallback(
+    (cues: BanterCue[], roster: Unit[]) => {
+      if (!banterEnabled || cues.length === 0) return;
+      const built: UnitBanterBubble[] = [];
+      for (const cue of cues) {
+        const speaker = roster.find((u) => u.id === cue.unitId);
+        if (!speaker || speaker.hp <= 0) continue;
+        built.push({
+          id: makeId('banter'),
+          unitId: speaker.id,
+          x: cue.x,
+          y: cue.y,
+          text: pickUnitBanterLine(speaker, cue.trigger),
+          faction: speaker.faction,
+          trigger: cue.trigger,
+          speakerLabel: getBanterSpeakerName(speaker),
+        });
+      }
+      if (built.length === 0) return;
+
+      setBanterBubbles((prev) => {
+        const replacedIds = new Set(built.map((b) => b.unitId));
+        const kept = prev.filter((b) => !replacedIds.has(b.unitId));
+        return [...kept, ...built].slice(-3);
+      });
+
+      const tid = window.setTimeout(() => {
+        const removeIds = new Set(built.map((b) => b.id));
+        setBanterBubbles((prev) => prev.filter((b) => !removeIds.has(b.id)));
+      }, 2650);
+      timersRef.current.push(tid);
+    },
+    [banterEnabled]
+  );
+
+  const checkBossPhaseTransition = useCallback(
+    (
+      candidateUnits: Unit[],
+      mission: MissionConfig,
+      battleTurn: number
+    ): {
+      units: Unit[];
+      triggeredBeat: BattleStoryBeat | null;
+      phaseEvents: CombatEvent[];
+      phasePopups: FloatingPopup[];
+      phaseVfx: Omit<CombatVfx, 'id'>[];
+    } => {
+      let triggeredBeat: BattleStoryBeat | null = null;
+      const phaseEvents: CombatEvent[] = [];
+      const phasePopups: FloatingPopup[] = [];
+      const phaseVfx: Omit<CombatVfx, 'id'>[] = [];
+
+      const updatedUnits = candidateUnits.map((u) => {
+        if (
+          u.faction === 'ENEMY' &&
+          u.isBoss &&
+          u.hp > 0 &&
+          u.hp <= Math.ceil(u.maxHp / 2) &&
+          !u.bossPhaseTriggered
+        ) {
+          phasePopups.push({
+            id: makeId('pop'),
+            x: u.x,
+            y: u.y,
+            text: 'Phase Shift!',
+            tone: 'damage',
+          });
+          phaseVfx.push({
+            kind: 'SHOCKWAVE',
+            fromX: u.x,
+            fromY: u.y,
+            toX: u.x,
+            toY: u.y,
+            color: '#b91c1c',
+          });
+          const beat = mission.storyBeats?.find(
+            (b) =>
+              b.trigger === 'BOSS_HALF_HP' &&
+              !triggeredStoryBeatIdsRef.current.has(b.id)
+          );
+          if (beat) {
+            triggeredStoryBeatIdsRef.current.add(beat.id);
+            triggeredBeat = beat;
+            phaseEvents.push({
+              id: makeId('evt'),
+              turn: battleTurn,
+              text: `${beat.speakerName}: "${beat.line}"`,
+              tone: 'objective',
+            });
+          } else {
+            phaseEvents.push({
+              id: makeId('evt'),
+              turn: battleTurn,
+              text: `${u.name} enters Phase Shift at ${u.hp}/${u.maxHp} HP!`,
+              tone: 'enemy',
+            });
+          }
+          return { ...u, bossPhaseTriggered: true };
+        }
+        return u;
+      });
+
+      return {
+        units: updatedUnits,
+        triggeredBeat,
+        phaseEvents,
+        phasePopups,
+        phaseVfx,
+      };
+    },
+    []
+  );
+
+  const buildActiveSquad = useCallback(
+    (mission: MissionConfig, mode: RunMode): Unit[] => {
+      if (mode === 'CAMPAIGN') {
+        const deployed = deployedCompanionIds
+          .map((id) => kennel.find((c) => c.id === id))
+          .filter((c): c is CompanionRecord => Boolean(c));
+        return mission.playerSpawns.map((s, idx) => {
+          const comp = deployed[idx];
+          return comp
+            ? createUnitFromCompanion(comp, s.x, s.y)
+            : createPlayerUnit(s.unitClass, s.x, s.y);
+        });
+      }
+      return mission.playerSpawns.map((s) =>
+        createPlayerUnit(s.unitClass, s.x, s.y)
+      );
+    },
+    [deployedCompanionIds, kennel]
+  );
+
+  const launchBattleFromMission = useCallback(
+    (
+      mission: MissionConfig,
+      diff: Difficulty,
+      mode: RunMode,
+      seed: number,
+      appliedPrebase?: PrebasePlan
+    ) => {
+      clearScheduledTimers();
+      let freshTiles = buildGridFromMission(mission);
+      let playerUnits = buildActiveSquad(mission, mode);
+      const isAssault = mission.operationType === 'ASSAULT';
+      const doctrine = isAssault ? appliedPrebase?.strikeDoctrine : undefined;
+
+      if (appliedPrebase) {
+        freshTiles = freshTiles.map((row) =>
+          row.map((t) => {
+            const isShielded = appliedPrebase.shieldedShrineCoords.some(
+              (c) => c.x === t.x && c.y === t.y
+            );
+            const isMonolith = appliedPrebase.monolithCoords.some(
+              (c) => c.x === t.x && c.y === t.y
+            );
+            const isMine = appliedPrebase.emberMineCoords.some(
+              (c) => c.x === t.x && c.y === t.y
+            );
+            const isSnare = appliedPrebase.rootSnareCoords.some(
+              (c) => c.x === t.x && c.y === t.y
+            );
+            if (t.terrain === 'SHRINE' && isShielded) {
+              return { ...t, shrineShielded: true };
+            }
+            if (t.terrain === 'PLAIN' && isMonolith) {
+              return { ...t, terrain: 'MONOLITH' };
+            }
+            if (isWalkableTerrain(t.terrain) && isMine) {
+              return { ...t, trap: 'EMBER_MINE', trapOwner: 'PLAYER' };
+            }
+            if (isWalkableTerrain(t.terrain) && isSnare) {
+              return { ...t, trap: 'ROOT_SNARE', trapOwner: 'PLAYER' };
+            }
+            return t;
+          })
+        );
+        playerUnits = playerUnits.map((u) => {
+          const override = appliedPrebase.playerPositions[u.id];
+          return override ? { ...u, x: override.x, y: override.y } : u;
+        });
+      }
+
+      if (doctrine === 'SABOTAGE_VOLLEY') {
+        freshTiles = freshTiles.map((row) =>
+          row.map((t) =>
+            t.terrain === 'BEACON'
+              ? { ...t, beaconHp: Math.max(1, (t.beaconHp ?? 4) - 1) }
+              : t
+          )
+        );
+      }
+
+      const surgeActive = doctrine === 'VANGUARD_SURGE';
+      if (surgeActive) {
+        playerUnits = playerUnits.map((u) => ({
+          ...u,
+          moveRange: u.moveRange + 1,
+        }));
+      }
+
+      let enemyUnits = mission.initialEnemies.map((s, idx) => {
+        const enemy = createEnemyUnit(s.unitClass, s.x, s.y, diff, {
+          isWild: s.isWild,
+          isPrize: s.isPrize,
+          isBoss: s.isBoss,
+          bossId: s.bossId,
+          clanId: s.clanId ?? mission.clanId,
+        });
+        if (doctrine === 'SABOTAGE_VOLLEY' && idx === 0) {
+          enemy.marked = true;
+        }
+        return enemy;
+      });
+
+      const initPopups: FloatingPopup[] = [];
+      const initEvents: CombatEvent[] = [];
+      const allWithIntents = moveAndTelegraphEnemies(
+        [...playerUnits, ...enemyUnits],
+        freshTiles,
+        1,
+        initPopups,
+        initEvents,
+        undefined,
+        mission.operationType ?? 'DEFENSE'
+      );
+
+      const startingEp = mission.startingEp + (surgeActive ? 1 : 0);
+      const solverRes = solveBoardTurn(
+        allWithIntents,
+        freshTiles,
+        startingEp,
+        1
+      );
+
+      triggeredStoryBeatIdsRef.current = new Set();
+      const turn1Beat =
+        mission.storyBeats?.find((b) => b.trigger === 'TURN_1') ?? null;
+      if (turn1Beat) {
+        triggeredStoryBeatIdsRef.current.add(turn1Beat.id);
+        initEvents.push({
+          id: makeId('evt'),
+          turn: 1,
+          text: `${turn1Beat.speakerName}: "${turn1Beat.line}"`,
+          tone: 'objective',
+        });
+      }
+      setActiveStoryBeat(turn1Beat);
+
+      setActiveMission(mission);
+      setActiveSeed(seed);
+      setTiles(freshTiles);
+      setUnits(allWithIntents);
+      setTurn(1);
+      setTurnPhase('PLAYER_TURN');
+      setEp(startingEp);
+      setVanguardSurgeTurn1(surgeActive);
+      setSelectedUnitId(playerUnits[0]?.id ?? null);
+      setActiveAbility(playerUnits[0]?.abilities[0] ?? null);
+      setHoveredCoord(null);
+      setActiveEnemyActingId(null);
+      setActingUnitId(null);
+      setHitUnitIds([]);
+      setVfxList([]);
+      setBoardShakeTick(0);
+      setPopups(initPopups);
+      setBanterBubbles([]);
+      setUndoStack([]);
+      setUndoCountThisBattle(0);
+      setForecasts([]);
+      setForecastModalOpen(false);
+      setTurn1Solver(solverRes);
+      setCollisionsTriggered(0);
+      setEnemiesDefeated(0);
+      battleStartTimeRef.current = Date.now();
+      firstPlanTimeMsRef.current = null;
+      setCombatLog([
+        ...initEvents.reverse(),
+        {
+          id: makeId('evt'),
+          turn: 1,
+          text: `${mission.sectorCode}: ${mission.title} deployed (${diff} · Seed #${seed})${
+            doctrine ? ` · Doctrine: ${doctrine.replace('_', ' ')}` : ''
+          }.`,
+          tone: 'objective',
+        },
+      ]);
+      setScreenState('PLAYING');
+      soundEngine.playSelect();
+    },
+    [buildActiveSquad, clearScheduledTimers]
+  );
+
+  // Enter Prebase Defense / Strike Trap Setup for Campaign battle
+  const enterPrebaseSetup = useCallback(
+    (front: CouncilFront, doctrineOverride?: StrikeDoctrine) => {
+      const opType = front.operationType ?? 'DEFENSE';
+      const activeDoctrine =
+        opType === 'ASSAULT' ? doctrineOverride ?? selectedDoctrine : undefined;
+
+      const mission = generateSeededRaidMission({
+        territoryId: front.territoryId,
+        sectorCode: `Season ${season}`,
+        title: territories.find((t) => t.id === front.territoryId)?.name ?? front.territoryId,
+        clanId: front.clanId,
+        terrainTemplateId: front.terrainTemplateId,
+        operationType: opType,
+        seed: front.seed,
+        difficulty,
+        threat: front.threat,
+        defenseHistory,
+        hasWildConstruct: territories.find((t) => t.id === front.territoryId)
+          ?.hasWildConstruct,
+        hasPrizeConstruct: territories.find((t) => t.id === front.territoryId)
+          ?.hasPrizeConstruct,
+        isBossEncounter: front.isBossFront,
+        bossId: front.bossId,
+      });
+
+      const freshTiles = buildGridFromMission(mission);
+      const playerUnits = buildActiveSquad(mission, 'CAMPAIGN');
+      const territoryGarrison =
+        territories.find((t) => t.id === front.territoryId)?.garrison ?? 2;
+      const bonusFp =
+        (territoryGarrison >= 4 ? 1 : 0) +
+        (opType === 'ASSAULT' && activeDoctrine === 'AMBUSH_MINES' ? 2 : 0);
+
+      const posMap: Record<string, GridCoord> = {};
+      playerUnits.forEach((u) => {
+        posMap[u.id] = { x: u.x, y: u.y };
+      });
+
+      setActiveStoryBeat(null);
+      setActiveMission(mission);
+      setActiveSeed(front.seed);
+      setTiles(freshTiles);
+      setUnits(playerUnits);
+      setVfxList([]);
+      setHitUnitIds([]);
+      setActingUnitId(null);
+      setBoardShakeTick(0);
+      setPopups([]);
+      setBanterBubbles([]);
+      setPrebasePlan({
+        fortificationBudget: 4 + bonusFp,
+        spentPoints: 0,
+        shieldedShrineCoords: [],
+        monolithCoords: [],
+        emberMineCoords: [],
+        rootSnareCoords: [],
+        strikeDoctrine: activeDoctrine,
+        playerPositions: posMap,
+      });
+      setPrebaseTool('DEPLOY');
+      setPrebaseSelectedUnitId(playerUnits[0]?.id ?? null);
+      setScreenState('PREBASE');
+      if (playerUnits[0]) {
+        pushBanterCues(
+          [
+            {
+              unitId: playerUnits[0].id,
+              x: playerUnits[0].x,
+              y: playerUnits[0].y,
+              trigger: 'PREBASE_DEPLOY',
+            },
+          ],
+          playerUnits
+        );
+      }
+      soundEngine.playSelect();
+    },
+    [season, territories, difficulty, defenseHistory, buildActiveSquad, selectedDoctrine, pushBanterCues]
+  );
+
+  const handlePrebaseTileClick = useCallback(
+    (x: number, y: number) => {
+      if (screenState !== 'PREBASE') return;
+      const tile = tiles[y]?.[x];
+      if (!tile) return;
+
+      const clickedUnit = getUnitAt(units, x, y);
+      const remainingFp = prebasePlan.fortificationBudget - prebasePlan.spentPoints;
+
+      // Always allow clicking a friendly unit when DEPLOY is active (or when not targeting a shrine)
+      if (
+        clickedUnit &&
+        clickedUnit.faction === 'PLAYER' &&
+        (prebaseTool === 'DEPLOY' || tile.terrain !== 'SHRINE')
+      ) {
+        setPrebaseSelectedUnitId(clickedUnit.id);
+        if (prebaseTool !== 'DEPLOY') setPrebaseTool('DEPLOY');
+        pushBanterCues(
+          [
+            {
+              unitId: clickedUnit.id,
+              x: clickedUnit.x,
+              y: clickedUnit.y,
+              trigger: 'PREBASE_DEPLOY',
+            },
+          ],
+          units
+        );
+        soundEngine.playSelect();
+        return;
+      }
+
+      if (prebaseTool === 'DEPLOY') {
+        if (
+          prebaseSelectedUnitId &&
+          x <= 2 &&
+          isWalkableTerrain(tile.terrain) &&
+          !clickedUnit
+        ) {
+          const updatedUnits = units.map((u) =>
+            u.id === prebaseSelectedUnitId ? { ...u, x, y } : u
+          );
+          setUnits(updatedUnits);
+          setPrebasePlan((prev) => ({
+            ...prev,
+            playerPositions: {
+              ...prev.playerPositions,
+              [prebaseSelectedUnitId]: { x, y },
+            },
+          }));
+          pushBanterCues(
+            [
+              {
+                unitId: prebaseSelectedUnitId,
+                x,
+                y,
+                trigger: 'PREBASE_DEPLOY',
+              },
+            ],
+            updatedUnits
+          );
+          soundEngine.playMove();
+        }
+        return;
+      }
+
+      if (prebaseTool === 'SHIELD') {
+        if (tile.terrain !== 'SHRINE') return;
+        const alreadyPlaced = prebasePlan.shieldedShrineCoords.some(
+          (c) => c.x === x && c.y === y
+        );
+        if (alreadyPlaced) {
+          setTiles((prev) =>
+            prev.map((row) =>
+              row.map((t) =>
+                t.x === x && t.y === y ? { ...t, shrineShielded: false } : t
+              )
+            )
+          );
+          setPrebasePlan((prev) => ({
+            ...prev,
+            spentPoints: Math.max(0, prev.spentPoints - 1),
+            shieldedShrineCoords: prev.shieldedShrineCoords.filter(
+              (c) => !(c.x === x && c.y === y)
+            ),
+          }));
+          pushPopups([{ id: makeId('pop'), x, y, text: 'Refund +1 FP', tone: 'push' }]);
+          soundEngine.playSelect();
+          return;
+        }
+        if (tile.shrineShielded || remainingFp < 1) return;
+        setTiles((prev) =>
+          prev.map((row) =>
+            row.map((t) =>
+              t.x === x && t.y === y ? { ...t, shrineShielded: true } : t
+            )
+          )
+        );
+        setPrebasePlan((prev) => ({
+          ...prev,
+          spentPoints: prev.spentPoints + 1,
+          shieldedShrineCoords: [...prev.shieldedShrineCoords, { x, y }],
+        }));
+        pushPopups([{ id: makeId('pop'), x, y, text: 'Shielded (-1 FP)', tone: 'shield' }]);
+        triggerCombatJuice({
+          vfx: [{ kind: 'CAPTURE', fromX: x, fromY: y, toX: x, toY: y, color: '#38bdf8' }],
+        });
+        soundEngine.playShield();
+        return;
+      }
+
+      if (prebaseTool === 'MONOLITH') {
+        const isPlacedSeed = prebasePlan.monolithCoords.some(
+          (c) => c.x === x && c.y === y
+        );
+        if (isPlacedSeed) {
+          setTiles((prev) =>
+            prev.map((row) =>
+              row.map((t) =>
+                t.x === x && t.y === y ? { ...t, terrain: 'PLAIN' } : t
+              )
+            )
+          );
+          setPrebasePlan((prev) => ({
+            ...prev,
+            spentPoints: Math.max(0, prev.spentPoints - 2),
+            monolithCoords: prev.monolithCoords.filter(
+              (c) => !(c.x === x && c.y === y)
+            ),
+          }));
+          pushPopups([{ id: makeId('pop'), x, y, text: 'Refund +2 FP', tone: 'push' }]);
+          soundEngine.playSelect();
+          return;
+        }
+
+        if (
+          tile.terrain !== 'PLAIN' ||
+          clickedUnit ||
+          tile.trap ||
+          prebasePlan.monolithCoords.length >= 2 ||
+          remainingFp < 2
+        ) {
+          return;
+        }
+        setTiles((prev) =>
+          prev.map((row) =>
+            row.map((t) =>
+              t.x === x && t.y === y ? { ...t, terrain: 'MONOLITH' } : t
+            )
+          )
+        );
+        setPrebasePlan((prev) => ({
+          ...prev,
+          spentPoints: prev.spentPoints + 2,
+          monolithCoords: [...prev.monolithCoords, { x, y }],
+        }));
+        pushPopups([{ id: makeId('pop'), x, y, text: 'Monolith (-2 FP)', tone: 'push' }]);
+        soundEngine.playCollision();
+        return;
+      }
+
+      if (prebaseTool === 'EMBER_MINE' || prebaseTool === 'ROOT_SNARE') {
+        const isMineTool = prebaseTool === 'EMBER_MINE';
+        const placedList = isMineTool
+          ? prebasePlan.emberMineCoords
+          : prebasePlan.rootSnareCoords;
+        const alreadyPlaced = placedList.some((c) => c.x === x && c.y === y);
+
+        if (alreadyPlaced) {
+          setTiles((prev) =>
+            prev.map((row) =>
+              row.map((t) =>
+                t.x === x && t.y === y
+                  ? { ...t, trap: undefined, trapOwner: undefined }
+                  : t
+              )
+            )
+          );
+          setPrebasePlan((prev) => ({
+            ...prev,
+            spentPoints: Math.max(0, prev.spentPoints - 1),
+            emberMineCoords: isMineTool
+              ? prev.emberMineCoords.filter((c) => !(c.x === x && c.y === y))
+              : prev.emberMineCoords,
+            rootSnareCoords: !isMineTool
+              ? prev.rootSnareCoords.filter((c) => !(c.x === x && c.y === y))
+              : prev.rootSnareCoords,
+          }));
+          pushPopups([{ id: makeId('pop'), x, y, text: 'Refund +1 FP', tone: 'push' }]);
+          soundEngine.playSelect();
+          return;
+        }
+
+        if (
+          x < 1 ||
+          x > 5 ||
+          !isWalkableTerrain(tile.terrain) ||
+          clickedUnit ||
+          tile.trap ||
+          placedList.length >= 3 ||
+          remainingFp < 1
+        ) {
+          return;
+        }
+
+        const trapType = isMineTool ? 'EMBER_MINE' : 'ROOT_SNARE';
+        setTiles((prev) =>
+          prev.map((row) =>
+            row.map((t) =>
+              t.x === x && t.y === y
+                ? { ...t, trap: trapType, trapOwner: 'PLAYER' }
+                : t
+            )
+          )
+        );
+        setPrebasePlan((prev) => ({
+          ...prev,
+          spentPoints: prev.spentPoints + 1,
+          emberMineCoords: isMineTool
+            ? [...prev.emberMineCoords, { x, y }]
+            : prev.emberMineCoords,
+          rootSnareCoords: !isMineTool
+            ? [...prev.rootSnareCoords, { x, y }]
+            : prev.rootSnareCoords,
+        }));
+        pushPopups([
+          {
+            id: makeId('pop'),
+            x,
+            y,
+            text: isMineTool ? 'Ember Mine (-1 FP)' : 'Snare (-1 FP)',
+            tone: isMineTool ? 'damage' : 'heal',
+          },
+        ]);
+        triggerCombatJuice({
+          vfx: [
+            {
+              kind: 'TRAP',
+              fromX: x,
+              fromY: y,
+              toX: x,
+              toY: y,
+              color: isMineTool ? '#ef4444' : '#22c55e',
+            },
+          ],
+        });
+        soundEngine.playTrapPlace();
+      }
+    },
+    [screenState, tiles, units, prebaseTool, prebaseSelectedUnitId, prebasePlan, pushPopups, pushBanterCues, triggerCombatJuice]
+  );
+
+  // Build an Offensive Assault front directly from the Basin Map
+  const handlePlanAttack = useCallback(
+    (t: TerritoryNode) => {
+      const clanGrudgeBonus = Math.floor((grudge[t.clanId] ?? 0) / 25);
+      const assaultFront: CouncilFront = {
+        territoryId: t.id,
+        clanId: t.clanId,
+        terrainTemplateId: 'outpost-breach',
+        terrainLabel: 'Outpost Breach (Relay Beacons)',
+        operationType: 'ASSAULT',
+        sunpetalYield: t.sunpetalYield + 2,
+        shardYield: t.shardYield + 1,
+        threat: t.threat + clanGrudgeBonus,
+        seed: 3000 + season * 113 + t.threat * 19,
+        storyHook: `Survey enemy Relay Beacons and volatile lanes inside ${t.name} before launching an offensive strike.`,
+      };
+      setSelectedFront(assaultFront);
+      setRecon(EMPTY_RECON);
+      setCampaignSubView('RECON');
+      setScreenState('CAMPAIGN_MAP');
+      soundEngine.playSelect();
+    },
+    [grudge, season]
+  );
+
+  // Campaign Council Generation (Rotates across modes & injects Act Finale Bosses on Seasons 4, 8, 12)
+  const openCouncil = useCallback(() => {
+    const act: 1 | 2 | 3 = season <= 4 ? 1 : season <= 8 ? 2 : 3;
+    const bossSpec = getActBossForSeason(season);
+    const rng = createSeededRng(7000 + season * 137);
+
+    const attackCandidates = territories.filter((t) => t.status !== 'OWNED');
+    const defenseCandidates = territories.filter(
+      (t) => (t.act === act || t.status === 'THREATENED') && t.status === 'OWNED'
+    );
+
+    const chosen: TerritoryNode[] = [];
+    if (bossSpec) {
+      const bossTerr =
+        territories.find((t) => t.id === bossSpec.preferredTerritoryId) ??
+        territories[0];
+      if (bossTerr) {
+        chosen.push(bossTerr);
+      }
+    }
+    if (attackCandidates.length > 0 && chosen.length < 3) {
+      const availAttack = attackCandidates.filter(
+        (t) => !chosen.some((c) => c.id === t.id)
+      );
+      if (availAttack.length > 0) {
+        const idx = rng.int(0, availAttack.length - 1);
+        chosen.push(availAttack[idx]);
+      }
+    }
+    const pool = [...defenseCandidates, ...attackCandidates].filter(
+      (t) => !chosen.some((c) => c.id === t.id)
+    );
+    while (chosen.length < 3 && pool.length > 0) {
+      const idx = rng.int(0, pool.length - 1);
+      chosen.push(pool.splice(idx, 1)[0]);
+    }
+
+    const offensivePool: OperationType[] = ['ASSAULT', 'CAPTURE_FLAG', 'ZONE_CONTROL', 'BATTLE_ROYALE'];
+    const defensivePool: OperationType[] = ['DEFENSE', 'ZONE_CONTROL', 'DEFENSE'];
+
+    const fronts: CouncilFront[] = chosen.map((t, i) => {
+      const clanGrudgeBonus = Math.floor((grudge[t.clanId] ?? 0) / 25);
+
+      if (bossSpec && i === 0) {
+        return {
+          territoryId: t.id,
+          clanId: bossSpec.clanId,
+          terrainTemplateId: bossSpec.terrainTemplateId,
+          terrainLabel: bossSpec.title,
+          operationType: bossSpec.operationType,
+          sunpetalYield: t.sunpetalYield + bossSpec.act + 1,
+          shardYield: t.shardYield + 2,
+          threat: Math.max(t.threat, bossSpec.act + 3) + clanGrudgeBonus,
+          seed: 1000 + season * 97 + i * 31,
+          storyHook: bossSpec.storyHook,
+          isBossFront: true,
+          bossId: bossSpec.bossId,
+          bossTitle: bossSpec.title,
+          bossRewardSummary: bossSpec.rewardSummary,
+        };
+      }
+
+      const isOffense = t.status !== 'OWNED';
+      const opType: OperationType = isOffense
+        ? offensivePool[(season + i) % offensivePool.length]
+        : i === 2 && season >= 2
+        ? 'BATTLE_ROYALE'
+        : defensivePool[(season + i) % defensivePool.length];
+
+      const labelByOp: Record<OperationType, string> = {
+        DEFENSE: t.terrainLabel,
+        ASSAULT: 'Outpost Breach (Relay Beacons)',
+        CAPTURE_FLAG: 'Sunpetal Vault (Capture the Flag)',
+        ZONE_CONTROL: 'Tri-Sector Relay (Zones A·B·C)',
+        BATTLE_ROYALE: 'Crucible Ring (Storm Arena)',
+      };
+
+      const hookByOp: Record<OperationType, string> = {
+        DEFENSE:
+          t.clanId === 'HOLLOW_COURT'
+            ? 'Hollow Court envoys probe your defense history for predictable patterns.'
+            : `${CLAN_PROFILES[t.clanId].name} warbands mass along ${t.name}.`,
+        ASSAULT: `Offensive opening: breach ${CLAN_PROFILES[t.clanId].name} relay beacons in ${t.name} to reclaim the sector.`,
+        CAPTURE_FLAG: `Heist contract: ${CLAN_PROFILES[t.clanId].name} hid stolen Sunpetal reserves in ${t.name}. Steal the Core and extract for +2 bonus Sunpetals!`,
+        ZONE_CONTROL: `Relay clash: contest Control Zones A, B, and C across ${t.name} to sever ${CLAN_PROFILES[t.clanId].name} logistics.`,
+        BATTLE_ROYALE: `Storm Crucible: an Abyssal Rift closes around ${t.name}. Outlast ${CLAN_PROFILES[t.clanId].name} rivals inside the shrinking safe ring.`,
+      };
+
+      return {
+        territoryId: t.id,
+        clanId: t.clanId,
+        terrainTemplateId:
+          opType === 'ASSAULT'
+            ? 'outpost-breach'
+            : opType === 'CAPTURE_FLAG'
+            ? 'vault-heist'
+            : opType === 'ZONE_CONTROL'
+            ? 'tri-sector-relay'
+            : opType === 'BATTLE_ROYALE'
+            ? 'crucible-ring'
+            : t.terrainTemplateId,
+        terrainLabel: labelByOp[opType],
+        operationType: opType,
+        sunpetalYield:
+          opType === 'CAPTURE_FLAG'
+            ? t.sunpetalYield + 3
+            : isOffense
+            ? t.sunpetalYield + 2
+            : t.sunpetalYield,
+        shardYield: isOffense ? t.shardYield + 1 : t.shardYield,
+        threat: t.threat + clanGrudgeBonus,
+        seed: 1000 + season * 97 + i * 31,
+        storyHook: hookByOp[opType],
+      };
+    });
+
+    setCouncilFronts(fronts);
+    setCampaignSubView('COUNCIL');
+    setScreenState('CAMPAIGN_MAP');
+  }, [season, territories, grudge]);
+
+  const checkOutcome = useCallback(
+    (
+      nextUnits: Unit[],
+      nextTiles: Tile[][],
+      currentTurn: number,
+      afterEnemyTurn: boolean
+    ): 'VICTORY' | 'DEFEAT' | null => {
+      const alivePlayers = nextUnits.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
+      const aliveEnemies = nextUnits.filter((u) => u.faction === 'ENEMY' && u.hp > 0);
+      const opType = activeMission.operationType ?? 'DEFENSE';
+
+      if (alivePlayers.length === 0) {
+        return 'DEFEAT';
+      }
+
+      const pendingReinforcements = activeMission.reinforcements.some(
+        (w) => w.turn > currentTurn
+      );
+
+      if (opType === 'ASSAULT') {
+        const beacons = countActiveBeacons(nextTiles);
+        if (beacons.total > 0 && beacons.alive === 0) {
+          return 'VICTORY';
+        }
+        if (beacons.total === 0 && aliveEnemies.length === 0 && !pendingReinforcements) {
+          return 'VICTORY';
+        }
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns && beacons.alive > 0) {
+          return 'DEFEAT';
+        }
+        return null;
+      }
+
+      if (opType === 'CAPTURE_FLAG') {
+        const flag = getFlagStatus(nextUnits, nextTiles);
+        if (flag.extracted) {
+          return 'VICTORY';
+        }
+        if (aliveEnemies.length === 0 && !pendingReinforcements && flag.carrier) {
+          return 'VICTORY';
+        }
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns && !flag.extracted) {
+          return 'DEFEAT';
+        }
+        return null;
+      }
+
+      if (opType === 'ZONE_CONTROL') {
+        const zones = countControlledZones(nextTiles);
+        if (afterEnemyTurn && zones.total > 0 && zones.player === zones.total) {
+          return 'VICTORY';
+        }
+        if (aliveEnemies.length === 0 && !pendingReinforcements && zones.player > zones.enemy) {
+          return 'VICTORY';
+        }
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns) {
+          return zones.player > zones.enemy ? 'VICTORY' : 'DEFEAT';
+        }
+        return null;
+      }
+
+      if (opType === 'BATTLE_ROYALE') {
+        if (aliveEnemies.length === 0 && !pendingReinforcements) {
+          return 'VICTORY';
+        }
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns && aliveEnemies.length > 0) {
+          return 'DEFEAT';
+        }
+        return null;
+      }
+
+      let shrinesAlive = 0;
+      for (const row of nextTiles) {
+        for (const t of row) {
+          if (t.terrain === 'SHRINE' && (t.shrineHp ?? 0) > 0) {
+            shrinesAlive++;
+          }
+        }
+      }
+
+      if (shrinesAlive === 0) {
+        return 'DEFEAT';
+      }
+
+      if (aliveEnemies.length === 0 && !pendingReinforcements) {
+        return 'VICTORY';
+      }
+
+      if (afterEnemyTurn && currentTurn >= activeMission.totalTurns) {
+        return 'VICTORY';
+      }
+
+      return null;
+    },
+    [activeMission]
+  );
+
+  const finalizeBattleOutcome = useCallback(
+    (
+      victory: boolean,
+      finalUnits: Unit[],
+      finalTiles: Tile[][],
+      finalForecasts: TurnForecast[]
+    ) => {
+      setDebriefVictory(victory);
+
+      if (runMode === 'CAMPAIGN') {
+        const groveEndCount = finalUnits.filter(
+          (u) =>
+            u.faction === 'PLAYER' &&
+            u.hp > 0 &&
+            finalTiles[u.y]?.[u.x]?.terrain === 'BLOSSOM'
+        ).length;
+        const conduitEndCount = finalUnits.filter(
+          (u) =>
+            u.faction === 'PLAYER' &&
+            u.hp > 0 &&
+            finalTiles[u.y]?.[u.x]?.terrain === 'CONDUIT'
+        ).length;
+
+        const shieldsPlaced = prebasePlan.shieldedShrineCoords.length;
+        const monolithsPlaced = prebasePlan.monolithCoords.length;
+        const dominantCounterTag: DefenseHistoryEntry['dominantCounterTag'] =
+          shieldsPlaced >= monolithsPlaced && shieldsPlaced >= groveEndCount
+            ? 'SHIELDS'
+            : monolithsPlaced >= groveEndCount
+            ? 'MONOLITHS'
+            : 'GROVE_COVER';
+
+        setDefenseHistory((prev) => [
+          ...prev,
+          {
+            season,
+            shieldsPlaced,
+            monolithsPlaced,
+            groveEndCount,
+            conduitEndCount,
+            dominantCounterTag,
+          },
+        ]);
+
+        if (victory && selectedFront) {
+          setTerritories((prev) =>
+            prev.map((t) =>
+              t.id === selectedFront.territoryId
+                ? { ...t, status: 'OWNED', threat: Math.max(2, t.threat - 1) }
+                : t
+            )
+          );
+        }
+      }
+
+      if (runMode === 'TRIAL' && activeTrialCase) {
+        const resolved = finalForecasts.filter((f) => f.actualPlinthHp !== undefined);
+        const totalErr = resolved.reduce(
+          (acc, f) =>
+            acc +
+            Math.abs(f.predictedPlinthHp - (f.actualPlinthHp ?? f.predictedPlinthHp)) +
+            Math.abs(
+              f.predictedEnemiesRemaining -
+                (f.actualEnemiesRemaining ?? f.predictedEnemiesRemaining)
+            ),
+          0
+        );
+        const finalPlinthHp = totalShrineHp(finalTiles);
+        const maxPlinth = 8;
+        const solverBest = turn1Solver?.bestPlinthHp ?? maxPlinth;
+        const planQuality = victory
+          ? Math.min(100, Math.max(50, Math.round((finalPlinthHp / Math.max(1, solverBest)) * 100)))
+          : Math.min(45, Math.round((finalPlinthHp / maxPlinth) * 45));
+
+        const survivedWorstCase =
+          victory && finalPlinthHp >= Math.max(2, (turn1Solver?.bestPlinthHp ?? 4) - 2);
+
+        setTrialTelemetry((prev) => [
+          {
+            id: makeId('trial'),
+            caseId: activeTrialCase.id,
+            phase: activeTrialCase.phase,
+            seed: activeTrialCase.seed,
+            forecastError: totalErr,
+            undoCount: undoCountThisBattle,
+            timeToFirstPlanMs:
+              firstPlanTimeMsRef.current ?? Date.now() - battleStartTimeRef.current,
+            planQualityVsSolver: planQuality,
+            reconTiersBought: 0,
+            survivedDrawnRaid: victory,
+            survivedWorstCaseRaid: survivedWorstCase,
+            abilitiesTested: activeTrialCase.abilityTags,
+            timestamp: Date.now(),
+          },
+          ...prev,
+        ]);
+      }
+
+      if (runMode === 'DRILL' && activeDrill) {
+        if (victory) {
+          const resolved = finalForecasts.filter((f) => f.actualPlinthHp !== undefined);
+          const err = resolved.reduce(
+            (acc, f) =>
+              acc +
+              Math.abs(f.predictedPlinthHp - (f.actualPlinthHp ?? f.predictedPlinthHp)) +
+              Math.abs(
+                f.predictedEnemiesRemaining -
+                  (f.actualEnemiesRemaining ?? f.predictedEnemiesRemaining)
+              ),
+            0
+          );
+          const remainingEnemies = finalUnits.filter(
+            (u) => u.faction === 'ENEMY' && u.hp > 0
+          ).length;
+          const drillKills = Math.max(
+            enemiesDefeated,
+            activeDrill.mission.initialEnemies.length - remainingEnemies
+          );
+          const grade: 'OPTIMAL' | 'CLEARED' =
+            (resolved.length > 0 && err === 0) ||
+            collisionsTriggered > 0 ||
+            drillKills >= activeDrill.mission.initialEnemies.length
+              ? 'OPTIMAL'
+              : 'CLEARED';
+
+          setCompletedDrillIds((prev) =>
+            prev.includes(activeDrill.id) ? prev : [...prev, activeDrill.id]
+          );
+          setDrillBestGrades((prev) => ({
+            ...prev,
+            [activeDrill.id]:
+              prev[activeDrill.id] === 'OPTIMAL' ? 'OPTIMAL' : grade,
+          }));
+
+          if (!claimedDrillBonusIds.includes(activeDrill.id)) {
+            setClaimedDrillBonusIds((prev) => [...prev, activeDrill.id]);
+            setShards((s) => s + 1);
+            setDrillDebriefBonusAwarded(true);
+          } else {
+            setDrillDebriefBonusAwarded(false);
+          }
+        } else {
+          setDrillDebriefBonusAwarded(false);
+        }
+      }
+
+      if (runMode === 'SKIRMISH' && victory) {
+        setCompletedMissionIds((prev) =>
+          prev.includes(activeMission.id) ? prev : [...prev, activeMission.id]
+        );
+      }
+
+      setScreenState('DEBRIEF');
+    },
+    [
+      runMode,
+      prebasePlan,
+      season,
+      selectedFront,
+      activeTrialCase,
+      activeDrill,
+      claimedDrillBonusIds,
+      collisionsTriggered,
+      enemiesDefeated,
+      turn1Solver,
+      undoCountThisBattle,
+      activeMission.id,
+    ]
+  );
+
+  const selectedUnit = useMemo(
+    () => units.find((u) => u.id === selectedUnitId && u.hp > 0) ?? null,
+    [units, selectedUnitId]
+  );
+
+  const reachableTiles = useMemo(() => {
+    if (
+      screenState !== 'PLAYING' ||
+      turnPhase !== 'PLAYER_TURN' ||
+      !selectedUnit ||
+      selectedUnit.faction !== 'PLAYER' ||
+      selectedUnit.hasMoved
+    ) {
+      return [];
+    }
+    return getReachableTiles(selectedUnit, tiles, units);
+  }, [screenState, turnPhase, selectedUnit, tiles, units]);
+
+  const targetableTiles = useMemo(() => {
+    if (
+      screenState !== 'PLAYING' ||
+      turnPhase !== 'PLAYER_TURN' ||
+      !selectedUnit ||
+      selectedUnit.faction !== 'PLAYER' ||
+      selectedUnit.hasActed ||
+      !activeAbility ||
+      ep < activeAbility.epCost
+    ) {
+      return [];
+    }
+    return getTargetableTiles(selectedUnit, activeAbility, tiles, units);
+  }, [screenState, turnPhase, selectedUnit, activeAbility, ep, tiles, units]);
+
+  // Incoming wave edge markers based on Standard vs Veteran visibility + Recon Tier 3
+  const incomingWaveMarkers: WaveEdgeMarker[] = useMemo(() => {
+    if (screenState !== 'PLAYING') return [];
+    const nextWave = activeMission.reinforcements.find((w) => w.turn === turn + 1);
+    const earlyWave =
+      runMode === 'CAMPAIGN' && recon.tier3Timing
+        ? activeMission.reinforcements.find((w) => w.turn === turn + 2)
+        : undefined;
+
+    const markers: WaveEdgeMarker[] = [];
+    if (nextWave) {
+      for (const s of nextWave.spawns) {
+        markers.push({
+          x: s.x,
+          y: s.y,
+          unitClass: s.unitClass,
+          hidden: difficulty === 'Veteran' && !(runMode === 'CAMPAIGN' && recon.tier3Timing),
+        });
+      }
+    }
+    if (earlyWave) {
+      for (const s of earlyWave.spawns) {
+        if (!markers.some((m) => m.x === s.x && m.y === s.y)) {
+          markers.push({
+            x: s.x,
+            y: s.y,
+            unitClass: s.unitClass,
+            hidden: false,
+          });
+        }
+      }
+    }
+    return markers;
+  }, [screenState, activeMission, turn, difficulty, runMode, recon.tier3Timing]);
+
+  const prebaseReachableTiles: GridCoord[] = useMemo(() => {
+    if (screenState !== 'PREBASE' || prebaseTool !== 'DEPLOY' || !prebaseSelectedUnitId) {
+      return [];
+    }
+    const coords: GridCoord[] = [];
+    for (let y = 0; y < tiles.length; y++) {
+      for (let x = 0; x <= 2; x++) {
+        const t = tiles[y]?.[x];
+        if (t && isWalkableTerrain(t.terrain) && !getUnitAt(units, x, y)) {
+          coords.push({ x, y });
+        }
+      }
+    }
+    return coords;
+  }, [screenState, prebaseTool, prebaseSelectedUnitId, tiles, units]);
+
+  const prebaseTargetableTiles: GridCoord[] = useMemo(() => {
+    if (screenState !== 'PREBASE') return [];
+    const remainingFp = prebasePlan.fortificationBudget - prebasePlan.spentPoints;
+    const coords: GridCoord[] = [];
+
+    if (prebaseTool === 'SHIELD') {
+      for (let y = 0; y < tiles.length; y++) {
+        for (let x = 0; x < (tiles[y]?.length ?? 0); x++) {
+          const t = tiles[y][x];
+          if (t.terrain === 'SHRINE' && (remainingFp >= 1 || t.shrineShielded)) {
+            coords.push({ x, y });
+          }
+        }
+      }
+    } else if (prebaseTool === 'MONOLITH') {
+      for (let y = 0; y < tiles.length; y++) {
+        for (let x = 0; x < (tiles[y]?.length ?? 0); x++) {
+          const t = tiles[y][x];
+          const isPlacedSeed = prebasePlan.monolithCoords.some(
+            (c) => c.x === x && c.y === y
+          );
+          if (
+            isPlacedSeed ||
+            (t.terrain === 'PLAIN' &&
+              !getUnitAt(units, x, y) &&
+              !t.trap &&
+              prebasePlan.monolithCoords.length < 2 &&
+              remainingFp >= 2)
+          ) {
+            coords.push({ x, y });
+          }
+        }
+      }
+    } else if (prebaseTool === 'EMBER_MINE' || prebaseTool === 'ROOT_SNARE') {
+      const placedList =
+        prebaseTool === 'EMBER_MINE'
+          ? prebasePlan.emberMineCoords
+          : prebasePlan.rootSnareCoords;
+      for (let y = 0; y < tiles.length; y++) {
+        for (let x = 1; x <= 5; x++) {
+          const t = tiles[y]?.[x];
+          if (!t) continue;
+          const isPlacedSeed = placedList.some((c) => c.x === x && c.y === y);
+          if (
+            isPlacedSeed ||
+            (isWalkableTerrain(t.terrain) &&
+              !getUnitAt(units, x, y) &&
+              !t.trap &&
+              placedList.length < 3 &&
+              remainingFp >= 1)
+          ) {
+            coords.push({ x, y });
+          }
+        }
+      }
+    }
+    return coords;
+  }, [screenState, prebaseTool, prebasePlan, tiles, units]);
+
+  const maxUndosAllowed = runMode === 'TRIAL' ? trialUndoCap : 99;
+
+  const saveSnapshot = useCallback(
+    (
+      curUnits: Unit[],
+      curTiles: Tile[][],
+      curEp: number,
+      curCollisions: number,
+      curDefeated: number
+    ) => {
+      if (firstPlanTimeMsRef.current === null) {
+        firstPlanTimeMsRef.current = Date.now() - battleStartTimeRef.current;
+      }
+      setUndoStack((prev) => [
+        ...prev,
+        {
+          units: curUnits.map((u) => ({
+            ...u,
+            intent: u.intent ? { ...u.intent } : u.intent,
+          })),
+          tiles: curTiles.map((row) => row.map((t) => ({ ...t }))),
+          ep: curEp,
+          collisionsTriggered: curCollisions,
+          enemiesDefeated: curDefeated,
+        },
+      ]);
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    if (
+      turnPhase !== 'PLAYER_TURN' ||
+      undoStack.length === 0 ||
+      undoCountThisBattle >= maxUndosAllowed
+    ) {
+      return;
+    }
+    const last = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setUndoCountThisBattle((c) => c + 1);
+    setUnits(last.units);
+    setTiles(last.tiles);
+    setEp(last.ep);
+    setCollisionsTriggered(last.collisionsTriggered);
+    setEnemiesDefeated(last.enemiesDefeated);
+    soundEngine.playSelect();
+  }, [turnPhase, undoStack, undoCountThisBattle, maxUndosAllowed]);
+
+  const handleTileClick = useCallback(
+    (x: number, y: number) => {
+      if (screenState === 'PREBASE') {
+        handlePrebaseTileClick(x, y);
+        return;
+      }
+      if (screenState !== 'PLAYING' || turnPhase !== 'PLAYER_TURN') return;
+
+      const clickedUnit = getUnitAt(units, x, y);
+
+      if (
+        selectedUnit &&
+        activeAbility &&
+        targetableTiles.some((c) => c.x === x && c.y === y)
+      ) {
+        saveSnapshot(units, tiles, ep, collisionsTriggered, enemiesDefeated);
+
+        const res = resolvePlayerAbility(
+          selectedUnit.id,
+          activeAbility,
+          x,
+          y,
+          units,
+          tiles,
+          turn
+        );
+
+        const bossPhase = checkBossPhaseTransition(
+          res.units,
+          activeMission,
+          turn
+        );
+        const resolvedUnits = bossPhase.units;
+        if (bossPhase.triggeredBeat) {
+          setActiveStoryBeat(bossPhase.triggeredBeat);
+        }
+
+        const nextEp = Math.max(0, ep - activeAbility.epCost);
+        const nextCollisions = collisionsTriggered + res.collisionsAdded;
+        const nextDefeated = enemiesDefeated + res.killsAdded;
+
+        setUnits(resolvedUnits);
+        setTiles(res.tiles);
+        setEp(nextEp);
+        setCollisionsTriggered(nextCollisions);
+        setEnemiesDefeated(nextDefeated);
+        setActiveAbility(null);
+
+        const allPopups = [...res.popups, ...bossPhase.phasePopups];
+        const allEvents = [...res.events, ...bossPhase.phaseEvents];
+        if (allPopups.length > 0) pushPopups(allPopups);
+        if (res.banterCues.length > 0) {
+          pushBanterCues(res.banterCues, [...units, ...resolvedUnits]);
+        }
+        if (allEvents.length > 0) {
+          setCombatLog((prev) => [...allEvents.reverse(), ...prev]);
+        }
+
+        const hitIds = units
+          .filter((before) => {
+            const after = resolvedUnits.find((u) => u.id === before.id);
+            return !after || after.hp < before.hp;
+          })
+          .map((u) => u.id);
+
+        const podOrBlast = res.popups.some(
+          (p) => p.text.includes('Pod') || p.text.includes('Chasm')
+        );
+        const vfxBurst: Omit<CombatVfx, 'id'>[] = [...bossPhase.phaseVfx];
+        if (activeAbility.placeTrap) {
+          vfxBurst.push({
+            kind: 'TRAP',
+            fromX: selectedUnit.x,
+            fromY: selectedUnit.y,
+            toX: x,
+            toY: y,
+            color: activeAbility.placeTrap === 'EMBER_MINE' ? '#ef4444' : '#22c55e',
+          });
+          soundEngine.playTrapPlace();
+        } else if (res.didHeal || activeAbility.shieldShrine) {
+          vfxBurst.push({
+            kind: activeAbility.shieldShrine ? 'CAPTURE' : 'HEAL',
+            fromX: selectedUnit.x,
+            fromY: selectedUnit.y,
+            toX: x,
+            toY: y,
+          });
+          if (activeAbility.shieldShrine) soundEngine.playShield();
+          else soundEngine.playHeal();
+        } else {
+          const isRanged = activeAbility.maxRange >= 3 || activeAbility.id.includes('prism');
+          vfxBurst.push({
+            kind: isRanged ? 'BOLT' : 'SLASH',
+            fromX: selectedUnit.x,
+            fromY: selectedUnit.y,
+            toX: x,
+            toY: y,
+            color: isRanged ? '#38bdf8' : '#f97316',
+          });
+          if (res.didCollide || podOrBlast) {
+            vfxBurst.push({
+              kind: 'SHOCKWAVE',
+              fromX: x,
+              fromY: y,
+              toX: x,
+              toY: y,
+              color: podOrBlast ? '#ef4444' : '#fb923c',
+            });
+          }
+          if (podOrBlast) soundEngine.playExplosion();
+          else if (res.didCollide || bossPhase.phaseVfx.length > 0) soundEngine.playCollision();
+          else if (isRanged) soundEngine.playBolt();
+          else soundEngine.playAttack();
+        }
+
+        triggerCombatJuice({
+          vfx: vfxBurst,
+          actingId: selectedUnit.id,
+          hitIds,
+          shake:
+            res.didCollide ||
+            podOrBlast ||
+            res.killsAdded > 0 ||
+            bossPhase.phaseVfx.length > 0,
+        });
+
+        const outcome = checkOutcome(resolvedUnits, res.tiles, turn, false);
+        if (outcome === 'VICTORY') {
+          soundEngine.playVictory();
+          finalizeBattleOutcome(true, resolvedUnits, res.tiles, forecasts);
+        } else if (outcome === 'DEFEAT') {
+          soundEngine.playDefeat();
+          finalizeBattleOutcome(false, resolvedUnits, res.tiles, forecasts);
+        }
+        return;
+      }
+
+      if (clickedUnit && clickedUnit.faction === 'PLAYER') {
+        setSelectedUnitId(clickedUnit.id);
+        setActiveAbility(!clickedUnit.hasActed ? clickedUnit.abilities[0] : null);
+        soundEngine.playSelect();
+        return;
+      }
+
+      if (
+        selectedUnit &&
+        selectedUnit.faction === 'PLAYER' &&
+        reachableTiles.some((c) => c.x === x && c.y === y)
+      ) {
+        saveSnapshot(units, tiles, ep, collisionsTriggered, enemiesDefeated);
+
+        let nextTiles = tiles.map((row) => row.map((t) => ({ ...t })));
+        const movePopups: FloatingPopup[] = [];
+        const moveEvents: CombatEvent[] = [];
+        const moveBanterCues: BanterCue[] = [];
+        const prevZoneOwner = tiles[y]?.[x]?.zoneOwner;
+        const wasCarryingFlag = Boolean(selectedUnit.carryingFlag);
+
+        let movedUnits = units.map((u) =>
+          u.id === selectedUnit.id ? { ...u, x, y, hasMoved: true } : { ...u }
+        );
+        const movedUnit = movedUnits.find((u) => u.id === selectedUnit.id);
+        if (movedUnit && nextTiles[y]?.[x]) {
+          applyTileEntryEffects(
+            movedUnit,
+            nextTiles[y][x],
+            nextTiles,
+            turn,
+            movePopups,
+            moveEvents,
+            moveBanterCues,
+            false
+          );
+          movedUnits = movedUnits.filter((u) => u.hp > 0);
+        }
+
+        setUnits(movedUnits);
+        setTiles(nextTiles);
+        if (movePopups.length > 0) pushPopups(movePopups);
+        if (moveBanterCues.length > 0) pushBanterCues(moveBanterCues, movedUnits);
+        if (moveEvents.length > 0) {
+          setCombatLog((prev) => [...moveEvents.reverse(), ...prev]);
+        }
+
+        if (movedUnit && movedUnit.hp > 0 && !selectedUnit.hasActed && !activeAbility) {
+          setActiveAbility(selectedUnit.abilities[0]);
+        }
+
+        const pickedUpFlag = !wasCarryingFlag && Boolean(movedUnit?.carryingFlag);
+        const capturedZone =
+          prevZoneOwner !== undefined && nextTiles[y]?.[x]?.zoneOwner === 'PLAYER' && prevZoneOwner !== 'PLAYER';
+        const hitTrapOrStorm = movePopups.some((p) => p.tone === 'damage');
+
+        if (hitTrapOrStorm) {
+          soundEngine.playExplosion();
+          triggerCombatJuice({
+            vfx: [{ kind: 'SHOCKWAVE', fromX: x, fromY: y, toX: x, toY: y, color: '#ef4444' }],
+            hitIds: movedUnit ? [movedUnit.id] : [],
+            shake: true,
+          });
+        } else if (pickedUpFlag) {
+          soundEngine.playFlagPickup();
+          triggerCombatJuice({
+            vfx: [{ kind: 'CAPTURE', fromX: x, fromY: y, toX: x, toY: y, color: '#f97316' }],
+            actingId: selectedUnit.id,
+          });
+        } else if (capturedZone) {
+          soundEngine.playZoneCapture();
+          triggerCombatJuice({
+            vfx: [{ kind: 'CAPTURE', fromX: x, fromY: y, toX: x, toY: y, color: '#3b82f6' }],
+            actingId: selectedUnit.id,
+          });
+        } else {
+          soundEngine.playMove();
+          triggerCombatJuice({ actingId: selectedUnit.id });
+        }
+
+        const outcome = checkOutcome(movedUnits, nextTiles, turn, false);
+        if (outcome === 'VICTORY') {
+          soundEngine.playVictory();
+          finalizeBattleOutcome(true, movedUnits, nextTiles, forecasts);
+        } else if (outcome === 'DEFEAT') {
+          soundEngine.playDefeat();
+          finalizeBattleOutcome(false, movedUnits, nextTiles, forecasts);
+        }
+        return;
+      }
+
+      if (clickedUnit && clickedUnit.faction === 'ENEMY') {
+        setSelectedUnitId(clickedUnit.id);
+        setActiveAbility(null);
+        soundEngine.playSelect();
+        return;
+      }
+
+      setSelectedUnitId(null);
+      setActiveAbility(null);
+    },
+    [
+      screenState,
+      handlePrebaseTileClick,
+      turnPhase,
+      units,
+      selectedUnit,
+      activeAbility,
+      targetableTiles,
+      reachableTiles,
+      tiles,
+      ep,
+      collisionsTriggered,
+      enemiesDefeated,
+      turn,
+      forecasts,
+      saveSnapshot,
+      pushPopups,
+      pushBanterCues,
+      checkBossPhaseTransition,
+      triggerCombatJuice,
+      checkOutcome,
+      finalizeBattleOutcome,
+      activeMission,
+    ]
+  );
+
+  const handleTameUnit = useCallback(
+    (tamerId: string, targetId: string) => {
+      if (turnPhase !== 'PLAYER_TURN' || ep < 1) return;
+      saveSnapshot(units, tiles, ep, collisionsTriggered, enemiesDefeated);
+
+      const res = resolveTameTarget(tamerId, targetId, units, turn);
+      setUnits(res.units);
+      setEp((prev) => Math.max(0, prev - 1));
+      setEnemiesDefeated((d) => d + 1);
+      setActiveAbility(null);
+      if (res.popups.length > 0) pushPopups(res.popups);
+      const tamer = res.units.find((u) => u.id === tamerId);
+      if (tamer) {
+        pushBanterCues(
+          [
+            {
+              unitId: tamer.id,
+              x: tamer.x,
+              y: tamer.y,
+              trigger: 'SUPPORT_OR_TRAP',
+            },
+          ],
+          res.units
+        );
+      }
+      if (res.events.length > 0) {
+        setCombatLog((prev) => [...res.events.reverse(), ...prev]);
+      }
+      const targetBefore = units.find((u) => u.id === targetId);
+      triggerCombatJuice({
+        vfx: targetBefore
+          ? [
+              {
+                kind: 'HEAL',
+                fromX: tamer?.x ?? targetBefore.x,
+                fromY: tamer?.y ?? targetBefore.y,
+                toX: targetBefore.x,
+                toY: targetBefore.y,
+                color: '#10b981',
+              },
+            ]
+          : undefined,
+        actingId: tamerId,
+      });
+      soundEngine.playTame();
+
+      if (res.tamedUnit) {
+        const tamed = res.tamedUnit;
+        const family: CompanionRecord['family'] =
+          tamed.unitClass === 'DRONE' ? 'Avian' : tamed.unitClass === 'HOUND' ? 'Mustelid' : 'Feline';
+        const playerClass: CompanionRecord['unitClass'] =
+          tamed.unitClass === 'DRONE'
+            ? 'KESTREL'
+            : tamed.unitClass === 'HOUND'
+            ? 'AILURUS'
+            : 'LYNX';
+
+        if (kennel.length < 6) {
+          setKennel((prev) => [
+            ...prev,
+            {
+              id: makeId('comp'),
+              name: tamed.isPrize ? `Captured ${tamed.name}` : `Tamed ${tamed.name}`,
+              pilotName: tamed.isPrize ? 'Reclaimed Prize Frame' : 'Bonded Wild Frame',
+              unitClass: playerClass,
+              family,
+              bondLevel: 1,
+              selectedPerks: {},
+              baseHp: tamed.isPrize ? 9 : 7,
+              baseMove: tamed.moveRange,
+              baseArmor: tamed.armor,
+              voice: tamed.isPrize ? 'Bulwark' : 'Kinetic',
+              cooldownSeasons: 0,
+              origin: tamed.isPrize ? 'Prize' : 'Tamed',
+            },
+          ]);
+        }
+
+        if (tamed.isPrize && tamed.clanId) {
+          const cid = tamed.clanId;
+          setGrudge((prev) => ({
+            ...prev,
+            [cid]: (prev[cid] ?? 0) + 25,
+          }));
+        }
+      }
+
+      const outcome = checkOutcome(res.units, tiles, turn, false);
+      if (outcome === 'VICTORY') {
+        soundEngine.playVictory();
+        finalizeBattleOutcome(true, res.units, tiles, forecasts);
+      }
+    },
+    [
+      turnPhase,
+      ep,
+      units,
+      tiles,
+      collisionsTriggered,
+      enemiesDefeated,
+      turn,
+      kennel.length,
+      forecasts,
+      saveSnapshot,
+      pushPopups,
+      pushBanterCues,
+      checkOutcome,
+      finalizeBattleOutcome,
+    ]
+  );
+
+  const handleWaitUnit = useCallback(
+    (unitId: string) => {
+      if (turnPhase !== 'PLAYER_TURN') return;
+      saveSnapshot(units, tiles, ep, collisionsTriggered, enemiesDefeated);
+      setUnits((prev) =>
+        prev.map((u) =>
+          u.id === unitId ? { ...u, hasMoved: true, hasActed: true } : u
+        )
+      );
+      setActiveAbility(null);
+      soundEngine.playSelect();
+    },
+    [turnPhase, units, tiles, ep, collisionsTriggered, enemiesDefeated, saveSnapshot]
+  );
+
+  const executeEnemyTurnWithForecast = useCallback(
+    (wager?: { predictedPlinthHp: number; predictedEnemiesRemaining: number }) => {
+      setForecastModalOpen(false);
+      soundEngine.playEndTurn();
+      setTurnPhase('ENEMY_TURN');
+      setSelectedUnitId(null);
+      setActiveAbility(null);
+      setUndoStack([]);
+
+      const actingEnemies = units.filter(
+        (u) => u.faction === 'ENEMY' && u.hp > 0 && u.intent
+      );
+
+      let workingUnits = units.map((u) => ({ ...u }));
+      let workingTiles = tiles.map((row) => row.map((t) => ({ ...t })));
+
+      const stepDelay = 450;
+
+      actingEnemies.forEach((enemy, idx) => {
+        const tid = window.setTimeout(() => {
+          setActiveEnemyActingId(enemy.id);
+          const beforeUnits = workingUnits;
+          const intentTargetX = enemy.intent?.targetX ?? enemy.x;
+          const intentTargetY = enemy.intent?.targetY ?? enemy.y;
+          const res = executeSingleEnemyIntent(
+            enemy.id,
+            workingUnits,
+            workingTiles,
+            turn
+          );
+          workingUnits = res.units;
+          workingTiles = res.tiles;
+          setUnits(workingUnits);
+          setTiles(workingTiles);
+          if (res.popups.length > 0) pushPopups(res.popups);
+          if (res.banterCues.length > 0) {
+            pushBanterCues(res.banterCues, [...beforeUnits, ...res.units]);
+          }
+          if (res.events.length > 0) {
+            setCombatLog((prev) => [...res.events.reverse(), ...prev]);
+          }
+
+          const hitIds = beforeUnits
+            .filter((before) => {
+              const after = res.units.find((u) => u.id === before.id);
+              return !after || after.hp < before.hp;
+            })
+            .map((u) => u.id);
+          const isRangedEnemy = enemy.unitClass === 'DRONE';
+          const heavyImpact = hitIds.length > 0 || res.popups.some((p) => p.tone === 'destroy');
+
+          const splashCoords = enemy.intent?.splashCoords ?? [];
+          triggerCombatJuice({
+            vfx: [
+              {
+                kind: isRangedEnemy ? 'BOLT' : 'SLASH',
+                fromX: enemy.x,
+                fromY: enemy.y,
+                toX: intentTargetX,
+                toY: intentTargetY,
+                color: '#ef4444',
+              },
+              ...(heavyImpact || splashCoords.length > 0
+                ? [
+                    {
+                      kind: 'SHOCKWAVE' as const,
+                      fromX: intentTargetX,
+                      fromY: intentTargetY,
+                      toX: intentTargetX,
+                      toY: intentTargetY,
+                      color: '#dc2626',
+                    },
+                    ...splashCoords.map((sc) => ({
+                      kind: 'SHOCKWAVE' as const,
+                      fromX: sc.x,
+                      fromY: sc.y,
+                      toX: sc.x,
+                      toY: sc.y,
+                      color: '#f97316',
+                    })),
+                  ]
+                : []),
+            ],
+            actingId: enemy.id,
+            hitIds,
+            shake: heavyImpact || splashCoords.length > 0,
+          });
+          if (isRangedEnemy) soundEngine.playBolt();
+          else soundEngine.playAttack();
+        }, idx * stepDelay + 160);
+        timersRef.current.push(tid);
+      });
+
+      const finishDelay = actingEnemies.length * stepDelay + 340;
+      const finishTid = window.setTimeout(() => {
+        setActiveEnemyActingId(null);
+
+        const opType = activeMission.operationType ?? 'DEFENSE';
+
+        // Battle Royale Storm Burn on active storm tiles
+        if (opType === 'BATTLE_ROYALE') {
+          const stormRes = applyBattleRoyaleStormDamage(workingUnits, workingTiles, turn);
+          workingUnits = stormRes.units;
+          workingTiles = stormRes.tiles;
+          if (stormRes.enemyKills > 0) {
+            setEnemiesDefeated((d) => d + stormRes.enemyKills);
+          }
+          if (stormRes.popups.length > 0) {
+            pushPopups(stormRes.popups);
+            soundEngine.playStormBurn();
+            triggerCombatJuice({
+              vfx: stormRes.popups.map((p) => ({
+                kind: 'SHOCKWAVE',
+                fromX: p.x,
+                fromY: p.y,
+                toX: p.x,
+                toY: p.y,
+                color: '#dc2626',
+              })),
+              shake: true,
+            });
+          }
+          if (stormRes.banterCues.length > 0) pushBanterCues(stormRes.banterCues, workingUnits);
+          if (stormRes.events.length > 0) {
+            setCombatLog((prev) => [...stormRes.events.reverse(), ...prev]);
+          }
+          setUnits(workingUnits);
+          setTiles(workingTiles);
+        }
+
+        const actualPlinthHp =
+          opType === 'ASSAULT'
+            ? totalBeaconHp(workingTiles)
+            : opType === 'ZONE_CONTROL'
+            ? countControlledZones(workingTiles).player
+            : opType === 'CAPTURE_FLAG' || opType === 'BATTLE_ROYALE'
+            ? workingUnits
+                .filter((u) => u.faction === 'PLAYER' && u.hp > 0)
+                .reduce((acc, u) => acc + u.hp, 0)
+            : totalShrineHp(workingTiles);
+        const actualEnemiesRemaining = workingUnits.filter(
+          (u) => u.faction === 'ENEMY' && u.hp > 0
+        ).length;
+
+        let wagerEpDelta = 0;
+        let updatedForecasts = forecasts;
+
+        if (wager) {
+          const err =
+            Math.abs(wager.predictedPlinthHp - actualPlinthHp) +
+            Math.abs(wager.predictedEnemiesRemaining - actualEnemiesRemaining);
+
+          updatedForecasts = [
+            ...forecasts,
+            {
+              turn,
+              predictedPlinthHp: wager.predictedPlinthHp,
+              predictedEnemiesRemaining: wager.predictedEnemiesRemaining,
+              actualPlinthHp,
+              actualEnemiesRemaining,
+            },
+          ];
+          setForecasts(updatedForecasts);
+
+          const leadUnit = workingUnits.find((u) => u.faction === 'PLAYER' && u.hp > 0);
+          if (err === 0) {
+            wagerEpDelta = 1;
+            if (runMode === 'CAMPAIGN') setSunpetals((s) => s + 1);
+            if (leadUnit) {
+              pushPopups([
+                {
+                  id: makeId('pop'),
+                  x: leadUnit.x,
+                  y: leadUnit.y,
+                  text: 'Forecast Exact! +1 EP',
+                  tone: 'heal',
+                },
+              ]);
+            }
+            setCombatLog((prev) => [
+              {
+                id: makeId('evt'),
+                turn,
+                text: `Forecast wager won! Exact prediction earned +1 Bonus EP${
+                  runMode === 'CAMPAIGN' ? ' & +1 Sunpetal' : ''
+                }.`,
+                tone: 'objective',
+              },
+              ...prev,
+            ]);
+          } else {
+            wagerEpDelta = -1;
+            if (leadUnit) {
+              pushPopups([
+                {
+                  id: makeId('pop'),
+                  x: leadUnit.x,
+                  y: leadUnit.y,
+                  text: `Forecast Off (-1 EP)`,
+                  tone: 'damage',
+                },
+              ]);
+            }
+            setCombatLog((prev) => [
+              {
+                id: makeId('evt'),
+                turn,
+                text: `Forecast wager missed by ${err} (Pred ${wager.predictedPlinthHp} / ${wager.predictedEnemiesRemaining} foes vs Actual ${actualPlinthHp} / ${actualEnemiesRemaining} foes) — lost 1 EP.`,
+                tone: 'enemy',
+              },
+              ...prev,
+            ]);
+          }
+        }
+
+        const postAttackOutcome = checkOutcome(workingUnits, workingTiles, turn, true);
+        if (postAttackOutcome === 'VICTORY') {
+          soundEngine.playVictory();
+          finalizeBattleOutcome(true, workingUnits, workingTiles, updatedForecasts);
+          return;
+        }
+        if (postAttackOutcome === 'DEFEAT') {
+          soundEngine.playDefeat();
+          finalizeBattleOutcome(false, workingUnits, workingTiles, updatedForecasts);
+          return;
+        }
+
+        const nextTurn = turn + 1;
+
+        if (opType === 'BATTLE_ROYALE') {
+          updateBattleRoyaleStormTiles(workingTiles, nextTurn);
+          setCombatLog((prev) => [
+            {
+              id: makeId('evt'),
+              turn: nextTurn,
+              text: `Turn ${nextTurn}: Abyssal Storm Ring contracted inward!`,
+              tone: 'objective',
+            },
+            ...prev,
+          ]);
+        }
+
+        const wave = activeMission.reinforcements.find((w) => w.turn === nextTurn);
+        if (wave) {
+          const spawnedLog: CombatEvent[] = [];
+          for (const sp of wave.spawns) {
+            let sx = sp.x;
+            let sy = sp.y;
+            if (
+              getUnitAt(workingUnits, sx, sy) ||
+              !isWalkableTerrain(workingTiles[sy][sx].terrain)
+            ) {
+              outer: for (let r = 1; r <= 3; r++) {
+                for (let dy = -r; dy <= r; dy++) {
+                  for (let dx = -r; dx <= r; dx++) {
+                    const nx = sp.x + dx;
+                    const ny = sp.y + dy;
+                    if (
+                      nx >= 0 &&
+                      nx < GRID_COLS &&
+                      ny >= 0 &&
+                      ny < GRID_ROWS &&
+                      isWalkableTerrain(workingTiles[ny][nx].terrain) &&
+                      !getUnitAt(workingUnits, nx, ny)
+                    ) {
+                      sx = nx;
+                      sy = ny;
+                      break outer;
+                    }
+                  }
+                }
+              }
+            }
+
+            const newEnemy = createEnemyUnit(sp.unitClass, sx, sy, difficulty, {
+              isWild: sp.isWild,
+              isPrize: sp.isPrize,
+              isBoss: sp.isBoss,
+              bossId: sp.bossId,
+              clanId: sp.clanId ?? activeMission.clanId,
+            });
+            workingUnits.push(newEnemy);
+            spawnedLog.push({
+              id: makeId('evt'),
+              turn: nextTurn,
+              text: `Reinforcement arrived: ${newEnemy.name} at ${String.fromCharCode(
+                65 + sx
+              )}${sy + 1}.`,
+              tone: 'enemy',
+            });
+          }
+          if (spawnedLog.length > 0) {
+            setCombatLog((prev) => [...spawnedLog, ...prev]);
+          }
+        }
+
+        const trapPopups: FloatingPopup[] = [];
+        const trapEvents: CombatEvent[] = [];
+        const trapBanterCues: BanterCue[] = [];
+        const beforeTelegraphUnits = workingUnits;
+        const enemiesBeforeMove = workingUnits.filter(
+          (u) => u.faction === 'ENEMY' && u.hp > 0
+        ).length;
+        workingUnits = moveAndTelegraphEnemies(
+          workingUnits,
+          workingTiles,
+          nextTurn,
+          trapPopups,
+          trapEvents,
+          trapBanterCues,
+          opType
+        );
+        const enemiesAfterMove = workingUnits.filter(
+          (u) => u.faction === 'ENEMY' && u.hp > 0
+        ).length;
+        if (enemiesAfterMove < enemiesBeforeMove) {
+          setEnemiesDefeated((d) => d + (enemiesBeforeMove - enemiesAfterMove));
+        }
+
+        const bossPhaseAfterTraps = checkBossPhaseTransition(
+          workingUnits,
+          activeMission,
+          nextTurn
+        );
+        workingUnits = bossPhaseAfterTraps.units;
+        trapPopups.push(...bossPhaseAfterTraps.phasePopups);
+        trapEvents.push(...bossPhaseAfterTraps.phaseEvents);
+
+        if (trapEvents.length > 0) {
+          setCombatLog((prev) => [...trapEvents.reverse(), ...prev]);
+        }
+
+        if (bossPhaseAfterTraps.triggeredBeat) {
+          setActiveStoryBeat(bossPhaseAfterTraps.triggeredBeat);
+        } else if (nextTurn === 2) {
+          const t2Beat = activeMission.storyBeats?.find(
+            (b) =>
+              b.trigger === 'TURN_2' &&
+              !triggeredStoryBeatIdsRef.current.has(b.id)
+          );
+          if (t2Beat) {
+            triggeredStoryBeatIdsRef.current.add(t2Beat.id);
+            setActiveStoryBeat(t2Beat);
+            setCombatLog((prev) => [
+              {
+                id: makeId('evt'),
+                turn: nextTurn,
+                text: `${t2Beat.speakerName}: "${t2Beat.line}"`,
+                tone: 'objective',
+              },
+              ...prev,
+            ]);
+          }
+        }
+
+        let bonusEp = 1 + wagerEpDelta;
+        const turnStartPopups: FloatingPopup[] = [...trapPopups];
+
+        workingUnits = workingUnits.map((u) => {
+          if (u.faction !== 'PLAYER' || u.hp <= 0) return u;
+          const tile = workingTiles[u.y][u.x];
+          let nextHp = u.hp;
+          if (tile.terrain === 'BLOSSOM' && u.hp < u.maxHp) {
+            nextHp = Math.min(u.maxHp, u.hp + 1);
+            turnStartPopups.push({
+              id: makeId('pop'),
+              x: u.x,
+              y: u.y,
+              text: '+1 Grove',
+              tone: 'heal',
+            });
+          }
+          if (tile.terrain === 'CONDUIT') {
+            bonusEp += 1;
+            turnStartPopups.push({
+              id: makeId('pop'),
+              x: u.x,
+              y: u.y,
+              text: '+1 EP',
+              tone: 'shield',
+            });
+          }
+          return {
+            ...u,
+            hp: nextHp,
+            moveRange: vanguardSurgeTurn1 ? Math.max(1, u.moveRange - 1) : u.moveRange,
+            rooted: false,
+            hasMoved: false,
+            hasActed: false,
+          };
+        });
+
+        if (vanguardSurgeTurn1) {
+          setVanguardSurgeTurn1(false);
+        }
+
+        const postTrapOutcome = checkOutcome(workingUnits, workingTiles, nextTurn, false);
+        if (postTrapOutcome === 'VICTORY') {
+          setUnits(workingUnits);
+          setTiles(workingTiles);
+          soundEngine.playVictory();
+          finalizeBattleOutcome(true, workingUnits, workingTiles, updatedForecasts);
+          return;
+        }
+
+        setUnits(workingUnits);
+        setTiles(workingTiles);
+        setEp((prev) => Math.max(0, Math.min(6, prev + bonusEp)));
+        setTurn(nextTurn);
+        setTurnPhase('PLAYER_TURN');
+        if (turnStartPopups.length > 0) pushPopups(turnStartPopups);
+        if (trapBanterCues.length > 0) {
+          pushBanterCues(trapBanterCues, [...beforeTelegraphUnits, ...workingUnits]);
+        }
+
+        const firstReady = workingUnits.find(
+          (u) => u.faction === 'PLAYER' && u.hp > 0
+        );
+        if (firstReady) {
+          setSelectedUnitId(firstReady.id);
+          setActiveAbility(firstReady.abilities[0]);
+        }
+      }, finishDelay);
+
+      timersRef.current.push(finishTid);
+    },
+    [
+      units,
+      tiles,
+      turn,
+      forecasts,
+      runMode,
+      activeMission,
+      difficulty,
+      vanguardSurgeTurn1,
+      checkBossPhaseTransition,
+      checkOutcome,
+      finalizeBattleOutcome,
+      pushPopups,
+      pushBanterCues,
+      triggerCombatJuice,
+    ]
+  );
+
+  const requestEndTurn = useCallback(() => {
+    if (screenState !== 'PLAYING' || turnPhase !== 'PLAYER_TURN') return;
+    if (runMode === 'DRILL' && !activeDrill?.requiresForecast) {
+      executeEnemyTurnWithForecast();
+      return;
+    }
+    setForecastModalOpen(true);
+  }, [screenState, turnPhase, runMode, activeDrill, executeEnemyTurnWithForecast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (screenState !== 'PLAYING') {
+        if (e.key === 'Escape' && screenState === 'PAUSED') {
+          setScreenState('PLAYING');
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (forecastModalOpen) setForecastModalOpen(false);
+        else setScreenState('PAUSED');
+        return;
+      }
+
+      if (turnPhase !== 'PLAYER_TURN' || forecastModalOpen) return;
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        requestEndTurn();
+      } else if (e.key.toLowerCase() === 'u') {
+        handleUndo();
+      } else if (e.key === '1' && selectedUnit?.faction === 'PLAYER' && !selectedUnit.hasActed) {
+        const ab = selectedUnit.abilities[0];
+        if (ab && ep >= ab.epCost) setActiveAbility(ab);
+      } else if (e.key === '2' && selectedUnit?.faction === 'PLAYER' && !selectedUnit.hasActed) {
+        const ab = selectedUnit.abilities[1];
+        if (ab && ep >= ab.epCost) setActiveAbility(ab);
+      } else if (e.key === '3' && selectedUnit?.faction === 'PLAYER' && !selectedUnit.hasActed) {
+        const ab = selectedUnit.abilities[2];
+        if (ab && ep >= ab.epCost) setActiveAbility(ab);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screenState, turnPhase, forecastModalOpen, selectedUnit, ep, requestEndTurn, handleUndo]);
+
+  const toggleMute = () => {
+    soundEngine.muted = !muted;
+    setMuted(!muted);
+  };
+
+  // --- Campaign Upkeep / Spoils Calculation ---
+  const resolveCampaignSpoils = useCallback(() => {
+    const resolutions: Array<{
+      territoryName: string;
+      garrison: number;
+      threat: number;
+      held: boolean;
+    }> = [];
+
+    let gainedSun =
+      selectedFront?.operationType === 'CAPTURE_FLAG' && debriefVictory ? 2 : 0;
+    let gainedSha =
+      selectedFront?.operationType === 'CAPTURE_FLAG' && debriefVictory ? 1 : 0;
+    let bossRewardNote: string | undefined;
+    const bossIdWon =
+      debriefVictory && selectedFront?.isBossFront ? selectedFront.bossId : undefined;
+
+    if (bossIdWon === 'CINDER_ALPHA') {
+      gainedSun += 4;
+      gainedSha += 2;
+      bossRewardNote = BOSS_ENCOUNTER_CONFIGS.CINDER_ALPHA.rewardSummary;
+    } else if (bossIdWon === 'PRISM_ARCHON') {
+      gainedSun += 5;
+      gainedSha += 3;
+      bossRewardNote = BOSS_ENCOUNTER_CONFIGS.PRISM_ARCHON.rewardSummary;
+      if (kennel.length < 6 && !kennel.some((c) => c.origin === 'BossClaim')) {
+        setKennel((prev) => [
+          ...prev,
+          {
+            id: makeId('comp-boss'),
+            name: 'Aerie Spotter Mk-II',
+            pilotName: 'Reclaimed Archon Scout',
+            unitClass: 'KESTREL',
+            family: 'Avian',
+            bondLevel: 1,
+            selectedPerks: {},
+            baseHp: 7,
+            baseMove: 4,
+            baseArmor: 1,
+            voice: 'Spotter',
+            cooldownSeasons: 0,
+            origin: 'BossClaim',
+          },
+        ]);
+      }
+    } else if (bossIdWon === 'HOLLOW_ARBITER') {
+      gainedSun += 6;
+      gainedSha += 4;
+      bossRewardNote = BOSS_ENCOUNTER_CONFIGS.HOLLOW_ARBITER.rewardSummary;
+    }
+
+    setTerritories((prev) =>
+      prev.map((t) => {
+        let updated = t;
+        if (bossIdWon === 'CINDER_ALPHA' && t.status === 'OWNED' && t.act === 1) {
+          updated = { ...t, garrison: t.garrison + 1 };
+        }
+        if (updated.status === 'OWNED') {
+          gainedSun += updated.sunpetalYield;
+          gainedSha += updated.shardYield;
+          if (
+            selectedFront &&
+            updated.id !== selectedFront.territoryId &&
+            updated.threat > updated.garrison
+          ) {
+            const grudgeExtra = Math.floor((grudge[updated.clanId] ?? 0) / 50);
+            const effThreat = updated.threat + grudgeExtra;
+            const held = updated.garrison >= effThreat;
+            resolutions.push({
+              territoryName: updated.name,
+              garrison: updated.garrison,
+              threat: effThreat,
+              held,
+            });
+            return held ? updated : { ...updated, status: 'CONTESTED' };
+          }
+        }
+        return updated;
+      })
+    );
+
+    setSunpetals((s) => s + gainedSun);
+    setShards((s) => s + gainedSha);
+    setLastSpoilsReport({
+      gainedSunpetals: gainedSun,
+      gainedShards: gainedSha,
+      bossRewardNote,
+      territoryResolutions: resolutions,
+    });
+    setCampaignSubView('SPOILS');
+    setScreenState('CAMPAIGN_MAP');
+  }, [selectedFront, grudge, debriefVictory, kennel]);
+
+  // --- Kennel Handlers ---
+  const handleToggleDeploy = (companionId: string) => {
+    setDeployedCompanionIds((prev) => {
+      if (prev.includes(companionId)) {
+        return prev.length > 1 ? prev.filter((id) => id !== companionId) : prev;
+      }
+      if (prev.length >= 3) {
+        return [...prev.slice(1), companionId];
+      }
+      return [...prev, companionId];
+    });
+  };
+
+  const handleUpgradeBond = (companionId: string, level: number, choice: 'A' | 'B') => {
+    const comp = kennel.find((c) => c.id === companionId);
+    if (!comp) return;
+    const cost = BOND_UPGRADE_COSTS[comp.bondLevel] ?? 99;
+    if (sunpetals < cost) return;
+
+    setSunpetals((s) => s - cost);
+    setKennel((prev) =>
+      prev.map((c) =>
+        c.id === companionId
+          ? {
+              ...c,
+              bondLevel: level,
+              selectedPerks: { ...c.selectedPerks, [level]: choice },
+            }
+          : c
+      )
+    );
+    soundEngine.playHeal();
+  };
+
+  const handleSetLoadoutSlot = (
+    companionId: string,
+    slotIndex: 0 | 1 | 2,
+    mode: 'DEFAULT' | 'ALT'
+  ) => {
+    setKennel((prev) =>
+      prev.map((c) =>
+        c.id === companionId
+          ? {
+              ...c,
+              slotChoices: {
+                ...(c.slotChoices ?? {}),
+                [slotIndex]: mode,
+              },
+            }
+          : c
+      )
+    );
+    soundEngine.playSelect();
+  };
+
+  const handleReleaseCompanion = (companionId: string) => {
+    if (kennel.length <= 3) return;
+    const nextKennel = kennel.filter((c) => c.id !== companionId);
+    setKennel(nextKennel);
+    setDeployedCompanionIds((prev) => {
+      const filtered = prev.filter((id) => id !== companionId);
+      if (filtered.length < 3 && filtered.length < nextKennel.length) {
+        const replacement =
+          nextKennel.find((c) => !filtered.includes(c.id) && c.cooldownSeasons === 0) ??
+          nextKennel.find((c) => !filtered.includes(c.id));
+        if (replacement) return [...filtered, replacement.id];
+      }
+      return filtered;
+    });
+    soundEngine.playSelect();
+  };
+
+  const handleBreedCompanions = (parentAId: string, parentBId: string) => {
+    const pA = kennel.find((c) => c.id === parentAId);
+    const pB = kennel.find((c) => c.id === parentBId);
+    if (!pA || !pB || pA.id === pB.id || pA.family !== pB.family || kennel.length >= 6 || sunpetals < 4) {
+      return;
+    }
+
+    const childVoice = deriveOffspringVoice(pA.voice, pB.voice);
+    const child: CompanionRecord = {
+      id: makeId('comp-bred'),
+      name: `${pA.name.split(' ')[0]} Sprout`,
+      pilotName: 'Hearth-Bred Frame',
+      unitClass: pA.unitClass,
+      family: pA.family,
+      bondLevel: 1,
+      selectedPerks: {},
+      baseHp: pA.baseHp,
+      baseMove: pB.baseMove,
+      baseArmor: Math.max(pA.baseArmor, pB.baseArmor),
+      voice: childVoice,
+      cooldownSeasons: 0,
+      origin: 'Bred',
+    };
+
+    setSunpetals((s) => s - 4);
+    setKennel((prev) => [
+      ...prev.map((c) =>
+        c.id === pA.id || c.id === pB.id ? { ...c, cooldownSeasons: 1 } : c
+      ),
+      child,
+    ]);
+    setDeployedCompanionIds((prev) => prev.filter((id) => id !== pA.id && id !== pB.id));
+    soundEngine.playVictory();
+  };
+
+  const launchDrill = useCallback(
+    (drill: TrainingDrillSpec) => {
+      setActiveDrill(drill);
+      setDrillDebriefBonusAwarded(false);
+      setRunMode('DRILL');
+      setRecon(EMPTY_RECON);
+      launchBattleFromMission(drill.mission, 'Standard', 'DRILL', 3000 + drill.order);
+    },
+    [launchBattleFromMission]
+  );
+
+  const handleStartFreshCampaign = useCallback(() => {
+    clearPersistedCampaign();
+    setCampaignStarted(true);
+    setSeason(1);
+    setSunpetals(6);
+    setShards(4 + claimedDrillBonusIds.length);
+    setTerritories(INITIAL_TERRITORIES);
+    setGrudge(INITIAL_GRUDGE);
+    setKennel(INITIAL_COMPANIONS);
+    setDeployedCompanionIds(INITIAL_COMPANIONS.map((c) => c.id));
+    setDefenseHistory([]);
+    setCampaignSubView('MAP');
+    setCouncilFronts([]);
+    setSelectedFront(null);
+    setSelectedDoctrine('AMBUSH_MINES');
+    setRecon(EMPTY_RECON);
+    setFinalChoice(null);
+    setLastSpoilsReport(null);
+    setRunMode('CAMPAIGN');
+    setScreenState('CAMPAIGN_MAP');
+    soundEngine.playSelect();
+  }, [claimedDrillBonusIds.length]);
+
+  // --- Screen Routing ---
+  if (screenState === 'TITLE_MENU') {
+    return (
+      <TitleScreen
+        selectedMissionId={selectedMissionId}
+        onSelectMission={setSelectedMissionId}
+        difficulty={difficulty}
+        onSelectDifficulty={setDifficulty}
+        completedMissionIds={completedMissionIds}
+        hasSavedCampaign={campaignStarted}
+        savedSeason={season}
+        savedAt={lastSavedAt}
+        drillsCompletedCount={completedDrillIds.length}
+        onStartCampaign={() => {
+          setCampaignStarted(true);
+          setRunMode('CAMPAIGN');
+          setCampaignSubView((prev) => (prev === 'RECON' && !selectedFront ? 'MAP' : prev));
+          setScreenState('CAMPAIGN_MAP');
+        }}
+        onStartFreshCampaign={handleStartFreshCampaign}
+        onOpenBaseCamp={() => {
+          setBaseCampReturnTo('TITLE_MENU');
+          setBaseCampInitialTab('DRILLS');
+          setScreenState('BASE_CAMP');
+        }}
+        onOpenTrialMode={() => {
+          setRunMode('TRIAL');
+          setScreenState('TRIAL_HUB');
+        }}
+        onStartSkirmish={() => {
+          setActiveDrill(null);
+          setRunMode('SKIRMISH');
+          const m = MISSIONS.find((x) => x.id === selectedMissionId) ?? MISSIONS[0];
+          setRecon(EMPTY_RECON);
+          launchBattleFromMission(m, difficulty, 'SKIRMISH', 2026);
+        }}
+      />
+    );
+  }
+
+  if (screenState === 'BASE_CAMP') {
+    return (
+      <BaseCampView
+        key={baseCampInitialTab}
+        season={season}
+        hasSavedCampaign={campaignStarted}
+        finalChoice={finalChoice}
+        completedDrillIds={completedDrillIds}
+        drillBestGrades={drillBestGrades}
+        claimedDrillBonusIds={claimedDrillBonusIds}
+        initialTab={baseCampInitialTab}
+        onLaunchDrill={launchDrill}
+        onEnterCampaign={() => {
+          setCampaignStarted(true);
+          setRunMode('CAMPAIGN');
+          setCampaignSubView('MAP');
+          setScreenState('CAMPAIGN_MAP');
+        }}
+        onBack={() => setScreenState(baseCampReturnTo)}
+      />
+    );
+  }
+
+  if (screenState === 'CAMPAIGN_MAP') {
+    return (
+      <CampaignMap
+        season={season}
+        sunpetals={sunpetals}
+        shards={shards}
+        territories={territories}
+        grudge={grudge}
+        defenseHistory={defenseHistory}
+        subView={campaignSubView}
+        councilFronts={councilFronts}
+        selectedFront={selectedFront}
+        recon={recon}
+        selectedDoctrine={selectedDoctrine}
+        drillsCompletedCount={completedDrillIds.length}
+        lastSpoilsReport={lastSpoilsReport}
+        finalChoice={finalChoice}
+        onReturnTitle={() => setScreenState('TITLE_MENU')}
+        onOpenBaseCamp={(tab = 'DRILLS') => {
+          setBaseCampReturnTo('CAMPAIGN_MAP');
+          setBaseCampInitialTab(tab);
+          setScreenState('BASE_CAMP');
+        }}
+        onResetCampaign={handleStartFreshCampaign}
+        onOpenKennel={() => setScreenState('KENNEL')}
+        onOpenCouncil={openCouncil}
+        onPlanAttack={handlePlanAttack}
+        onSelectFront={(front) => {
+          setSelectedFront(front);
+          setRecon(EMPTY_RECON);
+          setCampaignSubView('RECON');
+        }}
+        onSelectDoctrine={(doctrine) => {
+          setSelectedDoctrine(doctrine);
+          soundEngine.playSelect();
+        }}
+        onBuyReconTier={(tier, cost) => {
+          if (shards < cost) return;
+          setShards((s) => s - cost);
+          setRecon((prev) => ({
+            ...prev,
+            tier1Units: tier === 1 ? true : prev.tier1Units,
+            tier2Weights: tier === 2 ? true : prev.tier2Weights,
+            tier3Timing: tier === 3 ? true : prev.tier3Timing,
+            tier4CounterHabit: tier === 4 ? true : prev.tier4CounterHabit,
+          }));
+          soundEngine.playSelect();
+        }}
+        onProceedToPrebase={() => {
+          if (selectedFront) {
+            enterPrebaseSetup(
+              selectedFront,
+              selectedFront.operationType === 'ASSAULT' ? selectedDoctrine : undefined
+            );
+          }
+        }}
+        onReinforceTerritory={(tid) => {
+          if (sunpetals < 3) return;
+          setSunpetals((s) => s - 3);
+          setTerritories((prev) =>
+            prev.map((t) => (t.id === tid ? { ...t, garrison: t.garrison + 1 } : t))
+          );
+          soundEngine.playHeal();
+        }}
+        onFinishSpoils={() => {
+          // Tick down Hearth cooldowns
+          setKennel((prev) =>
+            prev.map((c) => ({
+              ...c,
+              cooldownSeasons: Math.max(0, c.cooldownSeasons - 1),
+            }))
+          );
+          if (season >= 12) {
+            setCampaignSubView('EPILOGUE');
+          } else {
+            setSeason((s) => s + 1);
+            setCampaignSubView('MAP');
+          }
+        }}
+        onChooseEpilogue={(choice) => {
+          setFinalChoice(choice);
+          soundEngine.playVictory();
+        }}
+      />
+    );
+  }
+
+  if (screenState === 'KENNEL') {
+    return (
+      <KennelView
+        kennel={kennel}
+        deployedIds={deployedCompanionIds}
+        sunpetals={sunpetals}
+        onToggleDeploy={handleToggleDeploy}
+        onUpgradeBond={handleUpgradeBond}
+        onSetLoadoutSlot={handleSetLoadoutSlot}
+        onReleaseCompanion={handleReleaseCompanion}
+        onBreedCompanions={handleBreedCompanions}
+        onBack={() => setScreenState('CAMPAIGN_MAP')}
+      />
+    );
+  }
+
+  if (screenState === 'TRIAL_HUB') {
+    return (
+      <TrialResultsView
+        telemetry={trialTelemetry}
+        undoCap={trialUndoCap}
+        onChangeUndoCap={setTrialUndoCap}
+        onLaunchTrialCase={(tc) => {
+          setActiveDrill(null);
+          setActiveTrialCase(tc);
+          setRecon(EMPTY_RECON);
+          setRunMode('TRIAL');
+          launchBattleFromMission(tc.mission, 'Standard', 'TRIAL', tc.seed);
+        }}
+        onBack={() => setScreenState('TITLE_MENU')}
+      />
+    );
+  }
+
+  // Compute Shrine & Beacon counts for HUD & Modals
+  let shrinesRemaining = 0;
+  let shrinesTotal = 0;
+  for (const row of tiles) {
+    for (const t of row) {
+      if (t.terrain === 'SHRINE') {
+        shrinesTotal++;
+        if ((t.shrineHp ?? 0) > 0) shrinesRemaining++;
+      }
+    }
+  }
+
+  const beaconCounts = countActiveBeacons(tiles);
+  const zoneCounts = countControlledZones(tiles);
+  const flagState = getFlagStatus(units, tiles);
+  const currentPlinthHpTotal = totalShrineHp(tiles);
+  const currentBeaconHpTotal = totalBeaconHp(tiles);
+  const currentOpType = activeMission.operationType ?? 'DEFENSE';
+  const isAssaultMission = currentOpType === 'ASSAULT';
+  const squadAliveUnits = units.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
+  const squadAliveCount = squadAliveUnits.length;
+  const squadHpTotal = squadAliveUnits.reduce((acc, u) => acc + u.hp, 0);
+  const squadHpMax = squadAliveUnits.reduce((acc, u) => acc + u.maxHp, 0);
+  const currentEnemiesCount = units.filter(
+    (u) => u.faction === 'ENEMY' && u.hp > 0
+  ).length;
+  const readyPlayersCount = units.filter(
+    (u) => u.faction === 'PLAYER' && u.hp > 0 && (!u.hasMoved || !u.hasActed)
+  ).length;
+
+  const forecastMetricNow =
+    currentOpType === 'ASSAULT'
+      ? currentBeaconHpTotal
+      : currentOpType === 'ZONE_CONTROL'
+      ? zoneCounts.player
+      : currentOpType === 'CAPTURE_FLAG' || currentOpType === 'BATTLE_ROYALE'
+      ? squadHpTotal
+      : currentPlinthHpTotal;
+
+  const forecastMetricMax =
+    currentOpType === 'ASSAULT'
+      ? Math.max(1, beaconCounts.total * 4)
+      : currentOpType === 'ZONE_CONTROL'
+      ? Math.max(1, zoneCounts.total)
+      : currentOpType === 'CAPTURE_FLAG' || currentOpType === 'BATTLE_ROYALE'
+      ? Math.max(1, squadHpMax)
+      : Math.max(1, shrinesTotal * 4);
+
+  const currentMissionIndex = MISSIONS.findIndex((m) => m.id === activeMission.id);
+  const hasNextMission =
+    runMode === 'SKIRMISH' &&
+    currentMissionIndex >= 0 &&
+    currentMissionIndex < MISSIONS.length - 1;
+
+  return (
+    <div className="min-h-screen bg-[#f5efe6] text-slate-900 flex flex-col">
+      {/* Compact Unobtrusive Tactical HUD Header */}
+      <header className="w-full border-b border-slate-300 bg-[#faf6f0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-5 min-w-0">
+            <button
+              type="button"
+              onClick={() =>
+                screenState === 'PREBASE'
+                  ? setScreenState('CAMPAIGN_MAP')
+                  : setScreenState('PAUSED')
+              }
+              className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hover:text-[#ea580c] transition-colors cursor-pointer"
+            >
+              Ironbloom
+            </button>
+
+            <div className="hidden sm:flex items-center gap-3 text-xs font-mono tabular-nums text-slate-600 truncate">
+              <span className="font-semibold text-slate-900">
+                {activeMission.sectorCode}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {screenState === 'PREBASE'
+                  ? isAssaultMission
+                    ? 'Strike Prep'
+                    : 'Prebase Setup'
+                  : `Turn ${turn}/${activeMission.totalTurns}`}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {currentOpType === 'ASSAULT'
+                  ? `Beacons ${beaconCounts.alive}/${beaconCounts.total} (${currentBeaconHpTotal} HP)`
+                  : currentOpType === 'CAPTURE_FLAG'
+                  ? flagState.carrier
+                    ? `Core: ${flagState.carrier.name}`
+                    : 'Core: Vault / Dropped'
+                  : currentOpType === 'ZONE_CONTROL'
+                  ? `Zones ${zoneCounts.player}-${zoneCounts.enemy} (${zoneCounts.total})`
+                  : currentOpType === 'BATTLE_ROYALE'
+                  ? `Squad ${squadAliveCount}/3 · Foes ${currentEnemiesCount}`
+                  : `Plinths ${shrinesRemaining}/${shrinesTotal} (${currentPlinthHpTotal} HP)`}
+              </span>
+              {screenState !== 'PREBASE' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-semibold text-[#0284c7]">EP {ep}</span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {screenState === 'PLAYING' && (
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={
+                  turnPhase !== 'PLAYER_TURN' ||
+                  undoStack.length === 0 ||
+                  undoCountThisBattle >= maxUndosAllowed
+                }
+                title="Undo last move (U)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {runMode === 'TRIAL'
+                    ? `Undo (${Math.max(0, maxUndosAllowed - undoCountThisBattle)})`
+                    : 'Undo'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={toggleMute}
+              title={muted ? 'Unmute audio' : 'Mute audio'}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            {screenState === 'PLAYING' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    launchBattleFromMission(
+                      activeMission,
+                      difficulty,
+                      runMode,
+                      activeSeed,
+                      runMode === 'CAMPAIGN' ? prebasePlan : undefined
+                    )
+                  }
+                  title="Restart mission"
+                  aria-label="Restart mission"
+                  className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setScreenState('PAUSED')}
+                  title="Pause (Esc)"
+                  aria-label="Pause game"
+                  className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Pause className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={requestEndTurn}
+                  disabled={turnPhase !== 'PLAYER_TURN'}
+                  className="ml-1 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white bg-[#ea580c] hover:bg-[#c2410c] disabled:bg-slate-400 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {turnPhase === 'ENEMY_TURN'
+                    ? 'Enemy Acting...'
+                    : readyPlayersCount > 0
+                    ? 'End Turn'
+                    : 'End Turn (Ready)'}
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
+        <BattleGuideBanner
+          isPrebase={screenState === 'PREBASE'}
+          activeDrill={runMode === 'DRILL' ? activeDrill : null}
+          activeStoryBeat={activeStoryBeat}
+          onDismissStoryBeat={() => setActiveStoryBeat(null)}
+          isBossEncounter={Boolean(activeMission.isBossEncounter)}
+          operationType={currentOpType}
+          turn={turn}
+          totalTurns={activeMission.totalTurns}
+          shrinesRemaining={shrinesRemaining}
+          shrinesTotal={shrinesTotal}
+          shrineHpTotal={currentPlinthHpTotal}
+          beaconsRemaining={beaconCounts.alive}
+          beaconsTotal={beaconCounts.total}
+          beaconHpTotal={currentBeaconHpTotal}
+          zonesPlayer={zoneCounts.player}
+          zonesEnemy={zoneCounts.enemy}
+          zonesTotal={zoneCounts.total}
+          flagCarriedBy={flagState.carrier ? flagState.carrier.name : null}
+          enemiesRemaining={currentEnemiesCount}
+          remainingFp={prebasePlan.fortificationBudget - prebasePlan.spentPoints}
+        />
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-8">
+            <TacticalBoard
+              tiles={tiles}
+              units={units}
+              selectedUnitId={
+                screenState === 'PREBASE' ? prebaseSelectedUnitId : selectedUnitId
+              }
+              activeAbility={screenState === 'PREBASE' ? null : activeAbility}
+              reachableTiles={
+                screenState === 'PREBASE' ? prebaseReachableTiles : reachableTiles
+              }
+              targetableTiles={
+                screenState === 'PREBASE' ? prebaseTargetableTiles : targetableTiles
+              }
+              hoveredCoord={hoveredCoord}
+              activeEnemyActingId={activeEnemyActingId}
+              actingUnitId={actingUnitId}
+              hitUnitIds={hitUnitIds}
+              vfxList={vfxList}
+              boardShakeTick={boardShakeTick}
+              terrainTemplateId={activeMission.terrainTemplateId}
+              operationType={currentOpType}
+              missionId={activeMission.id}
+              popups={popups}
+              banterBubbles={banterBubbles}
+              banterEnabled={banterEnabled}
+              onToggleBanter={() => {
+                setBanterEnabled((prev) => {
+                  const next = !prev;
+                  if (!next) setBanterBubbles([]);
+                  return next;
+                });
+              }}
+              showCollisionPreview={runMode !== 'TRIAL'}
+              deploymentZoneActive={screenState === 'PREBASE'}
+              prebaseTargetMode={
+                screenState === 'PREBASE' &&
+                (prebaseTool === 'SHIELD' ||
+                  prebaseTool === 'MONOLITH' ||
+                  prebaseTool === 'EMBER_MINE' ||
+                  prebaseTool === 'ROOT_SNARE')
+                  ? prebaseTool
+                  : null
+              }
+              incomingWaveMarkers={incomingWaveMarkers}
+              onTileClick={handleTileClick}
+              onTileHover={setHoveredCoord}
+            />
+          </div>
+
+          <div className="lg:col-span-4">
+            {screenState === 'PREBASE' ? (
+              <PrebaseSetupPanel
+                plan={prebasePlan}
+                operationType={currentOpType}
+                hasShrines={shrinesTotal > 0}
+                activeTool={prebaseTool}
+                selectedDeployUnitId={prebaseSelectedUnitId}
+                selectedDeployUnitName={
+                  units.find((u) => u.id === prebaseSelectedUnitId)?.name ?? null
+                }
+                onSelectTool={setPrebaseTool}
+                onResetPlan={() =>
+                  selectedFront &&
+                  enterPrebaseSetup(
+                    selectedFront,
+                    selectedFront.operationType === 'ASSAULT'
+                      ? selectedDoctrine
+                      : undefined
+                  )
+                }
+                onConfirmDeployment={() =>
+                  launchBattleFromMission(
+                    activeMission,
+                    difficulty,
+                    'CAMPAIGN',
+                    activeSeed,
+                    prebasePlan
+                  )
+                }
+              />
+            ) : (
+              <UnitInspector
+                tiles={tiles}
+                units={units}
+                selectedUnitId={selectedUnitId}
+                hoveredCoord={hoveredCoord}
+                activeAbility={activeAbility}
+                ep={ep}
+                combatLog={combatLog}
+                onSelectAbility={setActiveAbility}
+                onWaitUnit={handleWaitUnit}
+                onTameUnit={handleTameUnit}
+              />
+            )}
+          </div>
+        </div>
+      </main>
+
+      <ForecastModal
+        open={forecastModalOpen}
+        turn={turn}
+        tiles={tiles}
+        units={units}
+        currentPlinthHp={forecastMetricNow}
+        maxPlinthHp={forecastMetricMax}
+        currentEnemies={currentEnemiesCount}
+        currentEp={ep}
+        operationType={currentOpType}
+        isAssault={isAssaultMission}
+        onCancel={() => setForecastModalOpen(false)}
+        onSkipForecast={() => executeEnemyTurnWithForecast()}
+        onConfirmWager={(predictedPlinthHp, predictedEnemiesRemaining) =>
+          executeEnemyTurnWithForecast({
+            predictedPlinthHp,
+            predictedEnemiesRemaining,
+          })
+        }
+      />
+
+      {runMode === 'DRILL' ? (
+        <DrillDebriefModal
+          open={screenState === 'DEBRIEF'}
+          victory={debriefVictory}
+          drill={activeDrill}
+          forecasts={forecasts}
+          solverSummary={turn1Solver}
+          collisionsTriggered={collisionsTriggered}
+          enemiesDefeated={enemiesDefeated}
+          bonusShardAwarded={drillDebriefBonusAwarded}
+          onReplayDrill={() => {
+            if (activeDrill) launchDrill(activeDrill);
+          }}
+          onNextDrill={(nextDrill) => launchDrill(nextDrill)}
+          onReturnToBaseCamp={() => {
+            setActiveDrill(null);
+            setScreenState('BASE_CAMP');
+          }}
+        />
+      ) : (
+        <DebriefModal
+          open={screenState === 'DEBRIEF'}
+          victory={debriefVictory}
+          mission={activeMission}
+          clanId={activeMission.clanId ?? 'CINDER_PACK'}
+          seed={activeSeed}
+          forecasts={forecasts}
+          recon={recon}
+          solverSummary={turn1Solver}
+          undoCount={undoCountThisBattle}
+          collisionsTriggered={collisionsTriggered}
+          enemiesDefeated={enemiesDefeated}
+          shrinesRemaining={shrinesRemaining}
+          shrinesTotal={shrinesTotal}
+          beaconsRemaining={beaconCounts.alive}
+          beaconsTotal={beaconCounts.total}
+          zonesPlayer={zoneCounts.player}
+          zonesTotal={zoneCounts.total}
+          squadAlive={squadAliveCount}
+          isCampaign={runMode === 'CAMPAIGN'}
+          onReplaySameSeed={() =>
+            launchBattleFromMission(
+              activeMission,
+              difficulty,
+              runMode,
+              activeSeed,
+              runMode === 'CAMPAIGN' ? prebasePlan : undefined
+            )
+          }
+          onContinue={() => {
+            if (runMode === 'CAMPAIGN') {
+              resolveCampaignSpoils();
+            } else if (runMode === 'TRIAL') {
+              setScreenState('TRIAL_HUB');
+            } else {
+              setScreenState('TITLE_MENU');
+            }
+          }}
+        />
+      )}
+
+      <GameOverModal
+        screenState={screenState}
+        mission={activeMission}
+        hasNextMission={hasNextMission}
+        shrinesRemaining={shrinesRemaining}
+        shrinesTotal={shrinesTotal}
+        beaconsRemaining={beaconCounts.alive}
+        beaconsTotal={beaconCounts.total}
+        zonesPlayer={zoneCounts.player}
+        zonesTotal={zoneCounts.total}
+        squadAlive={squadAliveCount}
+        enemiesDefeated={enemiesDefeated}
+        collisionsTriggered={collisionsTriggered}
+        returnLabel={
+          runMode === 'CAMPAIGN'
+            ? 'Campaign Map'
+            : runMode === 'DRILL'
+            ? 'Base Camp'
+            : runMode === 'TRIAL'
+            ? 'Trial Hub'
+            : 'Title Menu'
+        }
+        onResume={() => setScreenState('PLAYING')}
+        onPlayAgain={() =>
+          launchBattleFromMission(
+            activeMission,
+            difficulty,
+            runMode,
+            activeSeed,
+            runMode === 'CAMPAIGN' ? prebasePlan : undefined
+          )
+        }
+        onNextMission={() => {
+          const next = MISSIONS[currentMissionIndex + 1];
+          if (next) {
+            setSelectedMissionId(next.id);
+            launchBattleFromMission(next, difficulty, 'SKIRMISH', 2026);
+          }
+        }}
+        onReturnToTitle={() => {
+          clearScheduledTimers();
+          if (runMode === 'CAMPAIGN') {
+            setScreenState('CAMPAIGN_MAP');
+          } else if (runMode === 'DRILL') {
+            setActiveDrill(null);
+            setScreenState('BASE_CAMP');
+          } else if (runMode === 'TRIAL') {
+            setScreenState('TRIAL_HUB');
+          } else {
+            setScreenState('TITLE_MENU');
+          }
+        }}
+      />
+    </div>
+  );
+}

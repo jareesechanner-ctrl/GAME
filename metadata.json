@@ -1,0 +1,6 @@
+{
+  "name": "Ironbloom: Construct Tactics",
+  "description": "A turn-based tactical strategy game set in a world of bonded mech-beasts, outriders, and overgrown sanctuaries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
