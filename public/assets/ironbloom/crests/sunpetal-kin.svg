@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" class="w-16 h-16" aria-label="Sunpetal Kin Crest">
+            <path d="M 40,6 L 68,18 L 62,56 L 40,74 L 18,56 L 12,18 Z" fill="#F4EFE6" stroke="#1D1C16" stroke-width="3"></path>
+            <path d="M 40,14 C 52,24 54,44 40,60 C 26,44 28,24 40,14 Z" fill="#2E5A3E" stroke="#1D1C16" stroke-width="2.2"></path>
+            <circle cx="40" cy="34" r="7" fill="#FFDBCB" stroke="#1D1C16" stroke-width="2"></circle>
+            <line x1="40" y1="41" x2="40" y2="58" stroke="#FEF9F0" stroke-width="2"></line>
+          </svg>

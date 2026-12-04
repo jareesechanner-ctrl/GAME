@@ -5,6 +5,8 @@ import { MISSIONS } from '../data/missions';
 import {
   BATTLE_BACKDROPS_TRIO,
   HERO_CITADEL_IMAGE,
+  PILOT_PORTRAITS,
+  PilotId,
   TERRAIN_TILES_SHEET,
   UNIT_PORTRAITS,
   UNIT_TURNAROUND_SHEETS,
@@ -504,6 +506,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 {[
                   {
                     unitClass: 'AILURUS' as const,
+                    pilotId: 'KAEL' as PilotId,
                     name: 'Ailurus Strider',
                     pilot: 'Kael · Outrider Vanguard',
                     stats: '8 HP · 1 Armor · 4 Move',
@@ -511,6 +514,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   },
                   {
                     unitClass: 'LYNX' as const,
+                    pilotId: 'SORA' as PilotId,
                     name: 'Lynx Warden',
                     pilot: 'Sora · Blossom Keeper',
                     stats: '10 HP · 1 Armor · 3 Move',
@@ -518,6 +522,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   },
                   {
                     unitClass: 'KESTREL' as const,
+                    pilotId: 'TARIN' as PilotId,
                     name: 'Kestrel Scout',
                     pilot: 'Tarin · Recon Spotter',
                     stats: '6 HP · 0 Armor · 4 Move',
@@ -525,22 +530,32 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   },
                 ].map((item) => (
                   <div key={item.unitClass} className="p-5 flex items-start gap-4">
-                    <div className="w-28 h-20 rounded-lg bg-[#faf6f0] border border-slate-300 overflow-hidden flex items-center justify-center shrink-0 p-1">
-                      {!squadImgErrors[item.unitClass] ? (
-                        <img
-                          src={UNIT_TURNAROUND_SHEETS[item.unitClass] ?? UNIT_PORTRAITS[item.unitClass]}
-                          alt={item.name}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setSquadImgErrors((prev) => ({ ...prev, [item.unitClass]: true }))
-                          }
-                          className="w-full h-full object-contain"
-                        />
-                      ) : (
-                        <UnitSprite unitClass={item.unitClass} className="w-12 h-12" />
-                      )}
+                    <div className="relative w-28 h-20 shrink-0">
+                      <div className="w-28 h-20 rounded-lg bg-[#faf6f0] border border-slate-300 overflow-hidden flex items-center justify-center p-1">
+                        {!squadImgErrors[item.unitClass] ? (
+                          <img
+                            src={UNIT_TURNAROUND_SHEETS[item.unitClass] ?? UNIT_PORTRAITS[item.unitClass]}
+                            alt={item.name}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setSquadImgErrors((prev) => ({ ...prev, [item.unitClass]: true }))
+                            }
+                            className="w-full h-full object-contain"
+                          />
+                        ) : (
+                          <UnitSprite unitClass={item.unitClass} className="w-12 h-12" />
+                        )}
+                      </div>
+                      {/* Human partner pose, pinned to the construct portrait */}
+                      <img
+                        src={PILOT_PORTRAITS[item.pilotId]}
+                        alt={`${item.pilot.split(' · ')[0]} pilot`}
+                        referrerPolicy="no-referrer"
+                        draggable={false}
+                        className="absolute -bottom-1 -right-4 h-16 w-auto object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.3)] pointer-events-none"
+                      />
                     </div>
-                    <div className="flex-1 min-w-0">
+                    <div className="flex-1 min-w-0 pl-2">
                       <div className="flex flex-wrap items-baseline justify-between gap-2">
                         <h3 className="text-base font-semibold text-slate-900">
                           {item.name}
