@@ -2,17 +2,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Volume2, VolumeX, RotateCcw, Pause, Undo2 } from 'lucide-react';
 import {
   AbilitySpec,
+  AdoptionCandidate,
   BattleStoryBeat,
+  CampaignSubView,
   ClanId,
   CombatEvent,
   CombatVfx,
   CompanionRecord,
+  ConstructGrowthStage,
   CouncilFront,
   DefenseHistoryEntry,
   Difficulty,
   FloatingPopup,
   GameScreenState,
   GridCoord,
+  HearthEncounterChoice,
+  HearthEncounterSpec,
   MissionConfig,
   MoveSnapshot,
   OperationType,
@@ -30,16 +35,21 @@ import {
   UnitBanterBubble,
 } from './types/game';
 import {
+  GROWTH_STAGE_META,
   MISSIONS,
   createEnemyUnit,
   createPlayerUnit,
   createUnitFromCompanion,
+  resolveGrowthStage,
 } from './data/missions';
 import {
+  ADOPTION_SANCTUARY_POOL,
   BOND_UPGRADE_COSTS,
+  HEARTH_ENCOUNTERS,
   INITIAL_COMPANIONS,
   INITIAL_TERRITORIES,
   deriveOffspringVoice,
+  getSeasonalAdoptionCandidates,
 } from './data/campaign';
 import {
   BOSS_ENCOUNTER_CONFIGS,
@@ -48,6 +58,7 @@ import {
   getActBossForSeason,
 } from './data/clans';
 import { getBanterSpeakerName, pickUnitBanterLine } from './data/banter';
+import { SECTOR_MUTATORS, resolveTerritoryMutatorId } from './data/mutators';
 import {
   clearPersistedCampaign,
   loadPersistedState,
@@ -70,8 +81,10 @@ import {
   isWalkableTerrain,
   makeId,
   moveAndTelegraphEnemies,
+  resolveMutatorTurnShift,
   resolvePlayerAbility,
   resolveTameTarget,
+  telegraphMutatorHazards,
   totalBeaconHp,
   totalShrineHp,
   updateBattleRoyaleStormTiles,
@@ -90,8 +103,9 @@ import { PrebaseSetupPanel, PrebaseTool } from './components/PrebaseSetupPanel';
 import { CampaignMap } from './components/CampaignMap';
 import { KennelView } from './components/KennelView';
 import { TrialResultsView } from './components/TrialResultsView';
-import { BaseCampView } from './components/BaseCampView';
+import { BaseCampView, CampStationId } from './components/BaseCampView';
 import { BattleGuideBanner } from './components/BattleGuideBanner';
+import { HearthEncounterModal } from './components/HearthEncounterModal';
 
 type TurnPhase = 'PLAYER_TURN' | 'ENEMY_TURN';
 type RunMode = 'SKIRMISH' | 'CAMPAIGN' | 'TRIAL' | 'DRILL';
@@ -105,10 +119,24 @@ const EMPTY_RECON: ReconState = {
 
 const INITIAL_GRUDGE: Record<ClanId, number> = {
   SUNPETAL_KIN: 0,
+  CINDER_PACK: 15,
+  PRISM_AERIE: 10,
+  STONEHIDE_BASTION: 10,
+  HOLLOW_COURT: 20,
+  ROOTWRIGHT_GUILD: 0,
+  SUNKEN_LANTERNS: 0,
+  DRIFT_WEAVERS: 0,
+};
+
+const INITIAL_FAVOR: Record<ClanId, number> = {
+  SUNPETAL_KIN: 100,
   CINDER_PACK: 0,
   PRISM_AERIE: 0,
   STONEHIDE_BASTION: 0,
   HOLLOW_COURT: 0,
+  ROOTWRIGHT_GUILD: 25,
+  SUNKEN_LANTERNS: 15,
+  DRIFT_WEAVERS: 15,
 };
 
 export default function App() {
@@ -139,9 +167,14 @@ export default function App() {
       ? initialSave.territories
       : INITIAL_TERRITORIES
   );
-  const [grudge, setGrudge] = useState<Record<ClanId, number>>(
-    initialSave?.grudge ?? INITIAL_GRUDGE
-  );
+  const [grudge, setGrudge] = useState<Record<ClanId, number>>(() => ({
+    ...INITIAL_GRUDGE,
+    ...(initialSave?.grudge ?? {}),
+  }));
+  const [clanFavor, setClanFavor] = useState<Record<ClanId, number>>(() => ({
+    ...INITIAL_FAVOR,
+    ...(initialSave?.clanFavor ?? {}),
+  }));
   const [kennel, setKennel] = useState<CompanionRecord[]>(
     initialSave?.kennel && initialSave.kennel.length > 0
       ? initialSave.kennel
@@ -155,9 +188,7 @@ export default function App() {
   const [defenseHistory, setDefenseHistory] = useState<DefenseHistoryEntry[]>(
     initialSave?.defenseHistory ?? []
   );
-  const [campaignSubView, setCampaignSubView] = useState<
-    'MAP' | 'COUNCIL' | 'RECON' | 'SPOILS' | 'EPILOGUE'
-  >(() => {
+  const [campaignSubView, setCampaignSubView] = useState<CampaignSubView>(() => {
     const savedView = initialSave?.campaignSubView;
     if (savedView === 'RECON' && !initialSave?.selectedFront) return 'MAP';
     if (savedView === 'SPOILS' && !initialSave?.lastSpoilsReport) return 'MAP';
@@ -198,13 +229,22 @@ export default function App() {
   const [claimedDrillBonusIds, setClaimedDrillBonusIds] = useState<string[]>(
     initialSave?.claimedDrillBonusIds ?? []
   );
+  const [visitedEncounterIds, setVisitedEncounterIds] = useState<string[]>(
+    initialSave?.visitedEncounterIds ?? []
+  );
+  const [encounterModalOpen, setEncounterModalOpen] = useState<boolean>(false);
+  const [modalEncounter, setModalEncounter] = useState<HearthEncounterSpec | null>(null);
   const [activeDrill, setActiveDrill] = useState<TrainingDrillSpec | null>(null);
   const [drillDebriefBonusAwarded, setDrillDebriefBonusAwarded] = useState<boolean>(false);
   const [baseCampReturnTo, setBaseCampReturnTo] = useState<'TITLE_MENU' | 'CAMPAIGN_MAP'>(
     'TITLE_MENU'
   );
-  const [baseCampInitialTab, setBaseCampInitialTab] = useState<'DRILLS' | 'CHRONICLE'>(
-    'DRILLS'
+  const [baseCampInitialTab, setBaseCampInitialTab] = useState<CampStationId>('DRILLS');
+  const [kennelReturnTo, setKennelReturnTo] = useState<'CAMPAIGN_MAP' | 'BASE_CAMP'>(
+    'CAMPAIGN_MAP'
+  );
+  const [trialReturnTo, setTrialReturnTo] = useState<'TITLE_MENU' | 'BASE_CAMP'>(
+    'TITLE_MENU'
   );
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(
     initialSave?.savedAt ?? null
@@ -281,6 +321,7 @@ export default function App() {
       shards,
       territories,
       grudge,
+      clanFavor,
       kennel,
       deployedIds: deployedCompanionIds,
       defenseHistory,
@@ -294,6 +335,7 @@ export default function App() {
       completedDrillIds,
       drillBestGrades,
       claimedDrillBonusIds,
+      visitedEncounterIds,
       trialTelemetry,
     });
     setLastSavedAt(now);
@@ -307,6 +349,7 @@ export default function App() {
     shards,
     territories,
     grudge,
+    clanFavor,
     kennel,
     deployedCompanionIds,
     defenseHistory,
@@ -320,6 +363,7 @@ export default function App() {
     completedDrillIds,
     drillBestGrades,
     claimedDrillBonusIds,
+    visitedEncounterIds,
     trialTelemetry,
   ]);
 
@@ -568,6 +612,8 @@ export default function App() {
         );
       }
 
+      telegraphMutatorHazards(freshTiles, mission.mutatorId, 1, seed);
+
       const surgeActive = doctrine === 'VANGUARD_SURGE';
       if (surgeActive) {
         playerUnits = playerUnits.map((u) => ({
@@ -599,7 +645,8 @@ export default function App() {
         initPopups,
         initEvents,
         undefined,
-        mission.operationType ?? 'DEFENSE'
+        mission.operationType ?? 'DEFENSE',
+        mission.mutatorId
       );
 
       const startingEp = mission.startingEp + (surgeActive ? 1 : 0);
@@ -658,6 +705,8 @@ export default function App() {
           turn: 1,
           text: `${mission.sectorCode}: ${mission.title} deployed (${diff} · Seed #${seed})${
             doctrine ? ` · Doctrine: ${doctrine.replace('_', ' ')}` : ''
+          }${
+            mission.mutatorId ? ` · Condition: ${SECTOR_MUTATORS[mission.mutatorId].name}` : ''
           }.`,
           tone: 'objective',
         },
@@ -674,30 +723,33 @@ export default function App() {
       const opType = front.operationType ?? 'DEFENSE';
       const activeDoctrine =
         opType === 'ASSAULT' ? doctrineOverride ?? selectedDoctrine : undefined;
+      const frontTerritory = territories.find((t) => t.id === front.territoryId);
+      const resolvedMutator =
+        front.mutatorId ??
+        (frontTerritory ? resolveTerritoryMutatorId(frontTerritory) : undefined);
 
       const mission = generateSeededRaidMission({
         territoryId: front.territoryId,
         sectorCode: `Season ${season}`,
-        title: territories.find((t) => t.id === front.territoryId)?.name ?? front.territoryId,
+        title: frontTerritory?.name ?? front.territoryId,
         clanId: front.clanId,
         terrainTemplateId: front.terrainTemplateId,
         operationType: opType,
+        mutatorId: resolvedMutator,
         seed: front.seed,
         difficulty,
         threat: front.threat,
         defenseHistory,
-        hasWildConstruct: territories.find((t) => t.id === front.territoryId)
-          ?.hasWildConstruct,
-        hasPrizeConstruct: territories.find((t) => t.id === front.territoryId)
-          ?.hasPrizeConstruct,
+        hasWildConstruct: frontTerritory?.hasWildConstruct,
+        hasPrizeConstruct: frontTerritory?.hasPrizeConstruct,
         isBossEncounter: front.isBossFront,
         bossId: front.bossId,
       });
 
       const freshTiles = buildGridFromMission(mission);
+      telegraphMutatorHazards(freshTiles, mission.mutatorId, 1, front.seed);
       const playerUnits = buildActiveSquad(mission, 'CAMPAIGN');
-      const territoryGarrison =
-        territories.find((t) => t.id === front.territoryId)?.garrison ?? 2;
+      const territoryGarrison = frontTerritory?.garrison ?? 2;
       const bonusFp =
         (territoryGarrison >= 4 ? 1 : 0) +
         (opType === 'ASSAULT' && activeDoctrine === 'AMBUSH_MINES' ? 2 : 0);
@@ -1001,19 +1053,29 @@ export default function App() {
     [screenState, tiles, units, prebaseTool, prebaseSelectedUnitId, prebasePlan, pushPopups, pushBanterCues, triggerCombatJuice]
   );
 
+  const getNetClanThreatModifier = useCallback(
+    (clanId: ClanId) => {
+      const g = grudge[clanId] ?? 0;
+      const f = clanFavor[clanId] ?? 0;
+      return Math.floor(g / 25) - Math.min(2, Math.floor(f / 25));
+    },
+    [grudge, clanFavor]
+  );
+
   // Build an Offensive Assault front directly from the Basin Map
   const handlePlanAttack = useCallback(
     (t: TerritoryNode) => {
-      const clanGrudgeBonus = Math.floor((grudge[t.clanId] ?? 0) / 25);
+      const netMod = getNetClanThreatModifier(t.clanId);
       const assaultFront: CouncilFront = {
         territoryId: t.id,
         clanId: t.clanId,
         terrainTemplateId: 'outpost-breach',
         terrainLabel: 'Outpost Breach (Relay Beacons)',
         operationType: 'ASSAULT',
+        mutatorId: resolveTerritoryMutatorId(t),
         sunpetalYield: t.sunpetalYield + 2,
         shardYield: t.shardYield + 1,
-        threat: t.threat + clanGrudgeBonus,
+        threat: Math.max(1, t.threat + netMod),
         seed: 3000 + season * 113 + t.threat * 19,
         storyHook: `Survey enemy Relay Beacons and volatile lanes inside ${t.name} before launching an offensive strike.`,
       };
@@ -1023,7 +1085,7 @@ export default function App() {
       setScreenState('CAMPAIGN_MAP');
       soundEngine.playSelect();
     },
-    [grudge, season]
+    [getNetClanThreatModifier, season]
   );
 
   // Campaign Council Generation (Rotates across modes & injects Act Finale Bosses on Seasons 4, 8, 12)
@@ -1067,7 +1129,7 @@ export default function App() {
     const defensivePool: OperationType[] = ['DEFENSE', 'ZONE_CONTROL', 'DEFENSE'];
 
     const fronts: CouncilFront[] = chosen.map((t, i) => {
-      const clanGrudgeBonus = Math.floor((grudge[t.clanId] ?? 0) / 25);
+      const netClanMod = getNetClanThreatModifier(t.clanId);
 
       if (bossSpec && i === 0) {
         return {
@@ -1076,9 +1138,10 @@ export default function App() {
           terrainTemplateId: bossSpec.terrainTemplateId,
           terrainLabel: bossSpec.title,
           operationType: bossSpec.operationType,
+          mutatorId: resolveTerritoryMutatorId(t),
           sunpetalYield: t.sunpetalYield + bossSpec.act + 1,
           shardYield: t.shardYield + 2,
-          threat: Math.max(t.threat, bossSpec.act + 3) + clanGrudgeBonus,
+          threat: Math.max(1, Math.max(t.threat, bossSpec.act + 3) + netClanMod),
           seed: 1000 + season * 97 + i * 31,
           storyHook: bossSpec.storyHook,
           isBossFront: true,
@@ -1129,6 +1192,7 @@ export default function App() {
             : t.terrainTemplateId,
         terrainLabel: labelByOp[opType],
         operationType: opType,
+        mutatorId: resolveTerritoryMutatorId(t),
         sunpetalYield:
           opType === 'CAPTURE_FLAG'
             ? t.sunpetalYield + 3
@@ -1136,7 +1200,7 @@ export default function App() {
             ? t.sunpetalYield + 2
             : t.sunpetalYield,
         shardYield: isOffense ? t.shardYield + 1 : t.shardYield,
-        threat: t.threat + clanGrudgeBonus,
+        threat: Math.max(1, t.threat + netClanMod),
         seed: 1000 + season * 97 + i * 31,
         storyHook: hookByOp[opType],
       };
@@ -1145,7 +1209,7 @@ export default function App() {
     setCouncilFronts(fronts);
     setCampaignSubView('COUNCIL');
     setScreenState('CAMPAIGN_MAP');
-  }, [season, territories, grudge]);
+  }, [season, territories, getNetClanThreatModifier]);
 
   const checkOutcome = useCallback(
     (
@@ -1288,14 +1352,39 @@ export default function App() {
           },
         ]);
 
+        setKennel((prev) =>
+          prev.map((comp) => {
+            if (!deployedCompanionIds.includes(comp.id)) return comp;
+            const nextBattles = (comp.battlesFought ?? 0) + 1;
+            const curStage = resolveGrowthStage(comp);
+            const nextStage: ConstructGrowthStage =
+              nextBattles >= 3 ? 3 : nextBattles >= 1 ? (curStage < 2 ? 2 : curStage) : curStage;
+            return {
+              ...comp,
+              battlesFought: nextBattles,
+              growthStage: nextStage,
+            };
+          })
+        );
+
         if (victory && selectedFront) {
           setTerritories((prev) =>
             prev.map((t) =>
               t.id === selectedFront.territoryId
-                ? { ...t, status: 'OWNED', threat: Math.max(2, t.threat - 1) }
+                ? { ...t, status: 'OWNED', threat: Math.max(1, t.threat - 1) }
                 : t
             )
           );
+          if (
+            selectedFront.operationType === 'ASSAULT' ||
+            selectedFront.operationType === 'CAPTURE_FLAG'
+          ) {
+            const cid = selectedFront.clanId;
+            setGrudge((prev) => ({
+              ...prev,
+              [cid]: Math.min(100, (prev[cid] ?? 0) + 10),
+            }));
+          }
         }
       }
 
@@ -1402,6 +1491,7 @@ export default function App() {
       runMode,
       prebasePlan,
       season,
+      deployedCompanionIds,
       selectedFront,
       activeTrialCase,
       activeDrill,
@@ -1444,8 +1534,23 @@ export default function App() {
     ) {
       return [];
     }
-    return getTargetableTiles(selectedUnit, activeAbility, tiles, units);
-  }, [screenState, turnPhase, selectedUnit, activeAbility, ep, tiles, units]);
+    return getTargetableTiles(
+      selectedUnit,
+      activeAbility,
+      tiles,
+      units,
+      activeMission.mutatorId
+    );
+  }, [
+    screenState,
+    turnPhase,
+    selectedUnit,
+    activeAbility,
+    ep,
+    tiles,
+    units,
+    activeMission.mutatorId,
+  ]);
 
   // Incoming wave edge markers based on Standard vs Veteran visibility + Recon Tier 3
   const incomingWaveMarkers: WaveEdgeMarker[] = useMemo(() => {
@@ -1919,15 +2024,23 @@ export default function App() {
       if (res.tamedUnit) {
         const tamed = res.tamedUnit;
         const family: CompanionRecord['family'] =
-          tamed.unitClass === 'DRONE' ? 'Avian' : tamed.unitClass === 'HOUND' ? 'Mustelid' : 'Feline';
+          tamed.unitClass === 'DRONE'
+            ? 'Avian'
+            : tamed.unitClass === 'HOUND'
+            ? 'Mustelid'
+            : 'Chelonian';
         const playerClass: CompanionRecord['unitClass'] =
           tamed.unitClass === 'DRONE'
-            ? 'KESTREL'
+            ? tamed.isPrize
+              ? 'OWL'
+              : 'KESTREL'
             : tamed.unitClass === 'HOUND'
-            ? 'AILURUS'
-            : 'LYNX';
+            ? tamed.isPrize
+              ? 'BADGER'
+              : 'AILURUS'
+            : 'MOSSBACK';
 
-        if (kennel.length < 6) {
+        if (kennel.length < 9) {
           setKennel((prev) => [
             ...prev,
             {
@@ -1937,13 +2050,16 @@ export default function App() {
               unitClass: playerClass,
               family,
               bondLevel: 1,
+              growthStage: 1,
+              battlesFought: 0,
               selectedPerks: {},
-              baseHp: tamed.isPrize ? 9 : 7,
+              baseHp: tamed.isPrize ? 9 : 8,
               baseMove: tamed.moveRange,
               baseArmor: tamed.armor,
               voice: tamed.isPrize ? 'Bulwark' : 'Kinetic',
               cooldownSeasons: 0,
               origin: tamed.isPrize ? 'Prize' : 'Tamed',
+              recruitedClan: tamed.clanId,
             },
           ]);
         }
@@ -2238,6 +2354,22 @@ export default function App() {
           ]);
         }
 
+        const mutatorRes = resolveMutatorTurnShift(
+          workingUnits,
+          workingTiles,
+          activeMission.mutatorId,
+          nextTurn,
+          activeSeed
+        );
+        workingUnits = mutatorRes.units;
+        workingTiles = mutatorRes.tiles;
+        if (mutatorRes.enemyKills > 0) {
+          setEnemiesDefeated((d) => d + mutatorRes.enemyKills);
+        }
+        if (mutatorRes.events.length > 0) {
+          setCombatLog((prev) => [...[...mutatorRes.events].reverse(), ...prev]);
+        }
+
         const wave = activeMission.reinforcements.find((w) => w.turn === nextTurn);
         if (wave) {
           const spawnedLog: CombatEvent[] = [];
@@ -2292,9 +2424,9 @@ export default function App() {
           }
         }
 
-        const trapPopups: FloatingPopup[] = [];
+        const trapPopups: FloatingPopup[] = [...mutatorRes.popups];
         const trapEvents: CombatEvent[] = [];
-        const trapBanterCues: BanterCue[] = [];
+        const trapBanterCues: BanterCue[] = [...mutatorRes.banterCues];
         const beforeTelegraphUnits = workingUnits;
         const enemiesBeforeMove = workingUnits.filter(
           (u) => u.faction === 'ENEMY' && u.hp > 0
@@ -2306,7 +2438,8 @@ export default function App() {
           trapPopups,
           trapEvents,
           trapBanterCues,
-          opType
+          opType,
+          activeMission.mutatorId
         );
         const enemiesAfterMove = workingUnits.filter(
           (u) => u.faction === 'ENEMY' && u.hp > 0
@@ -2351,7 +2484,9 @@ export default function App() {
           }
         }
 
-        let bonusEp = 1 + wagerEpDelta;
+        const groveHeal = activeMission.mutatorId === 'BLOOM_SPORE_SURGE' ? 2 : 1;
+        const conduitEp = activeMission.mutatorId === 'OVERCHARGED_CONDUITS' ? 2 : 1;
+        let bonusEp = 1 + wagerEpDelta + mutatorRes.bonusEp;
         const turnStartPopups: FloatingPopup[] = [...trapPopups];
 
         workingUnits = workingUnits.map((u) => {
@@ -2359,22 +2494,22 @@ export default function App() {
           const tile = workingTiles[u.y][u.x];
           let nextHp = u.hp;
           if (tile.terrain === 'BLOSSOM' && u.hp < u.maxHp) {
-            nextHp = Math.min(u.maxHp, u.hp + 1);
+            nextHp = Math.min(u.maxHp, u.hp + groveHeal);
             turnStartPopups.push({
               id: makeId('pop'),
               x: u.x,
               y: u.y,
-              text: '+1 Grove',
+              text: `+${groveHeal} Grove`,
               tone: 'heal',
             });
           }
           if (tile.terrain === 'CONDUIT') {
-            bonusEp += 1;
+            bonusEp += conduitEp;
             turnStartPopups.push({
               id: makeId('pop'),
               x: u.x,
               y: u.y,
-              text: '+1 EP',
+              text: `+${conduitEp} EP`,
               tone: 'shield',
             });
           }
@@ -2400,6 +2535,13 @@ export default function App() {
           finalizeBattleOutcome(true, workingUnits, workingTiles, updatedForecasts);
           return;
         }
+        if (postTrapOutcome === 'DEFEAT') {
+          setUnits(workingUnits);
+          setTiles(workingTiles);
+          soundEngine.playDefeat();
+          finalizeBattleOutcome(false, workingUnits, workingTiles, updatedForecasts);
+          return;
+        }
 
         setUnits(workingUnits);
         setTiles(workingTiles);
@@ -2407,6 +2549,9 @@ export default function App() {
         setTurn(nextTurn);
         setTurnPhase('PLAYER_TURN');
         if (turnStartPopups.length > 0) pushPopups(turnStartPopups);
+        if (mutatorRes.popups.some((p) => p.tone === 'damage')) {
+          soundEngine.playCollision();
+        }
         if (trapBanterCues.length > 0) {
           pushBanterCues(trapBanterCues, [...beforeTelegraphUnits, ...workingUnits]);
         }
@@ -2426,6 +2571,7 @@ export default function App() {
       units,
       tiles,
       turn,
+      activeSeed,
       forecasts,
       runMode,
       activeMission,
@@ -2451,26 +2597,160 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (screenState !== 'PLAYING') {
-        if (e.key === 'Escape' && screenState === 'PAUSED') {
+      if (e.key === 'Escape') {
+        if (screenState === 'PAUSED') {
           setScreenState('PLAYING');
+        } else if (screenState === 'PLAYING') {
+          if (forecastModalOpen) setForecastModalOpen(false);
+          else setScreenState('PAUSED');
         }
         return;
       }
 
-      if (e.key === 'Escape') {
-        if (forecastModalOpen) setForecastModalOpen(false);
-        else setScreenState('PAUSED');
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.tagName === 'SELECT')
+      ) {
         return;
       }
 
-      if (turnPhase !== 'PLAYER_TURN' || forecastModalOpen) return;
+      const isPrebase = screenState === 'PREBASE';
+      const isPlayingTurn =
+        screenState === 'PLAYING' && turnPhase === 'PLAYER_TURN' && !forecastModalOpen;
+      if (!isPrebase && !isPlayingTurn) return;
+
+      const focusTileCoord = (nx: number, ny: number) => {
+        setHoveredCoord({ x: nx, y: ny });
+        window.requestAnimationFrame(() => {
+          const btn = document.querySelector<HTMLButtonElement>(
+            `[data-board-grid="true"] button[data-tile-coord="${nx}-${ny}"]`
+          );
+          btn?.focus({ preventScroll: true });
+        });
+      };
+
+      if (e.key === 'Tab') {
+        const playerUnits = units.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
+        if (playerUnits.length === 0) return;
+        e.preventDefault();
+
+        const step = e.shiftKey ? -1 : 1;
+        if (isPrebase) {
+          const idx = playerUnits.findIndex((u) => u.id === prebaseSelectedUnitId);
+          const next =
+            idx === -1
+              ? playerUnits[0]
+              : playerUnits[(idx + step + playerUnits.length) % playerUnits.length];
+          setPrebaseSelectedUnitId(next.id);
+          setPrebaseTool('DEPLOY');
+          focusTileCoord(next.x, next.y);
+          soundEngine.playSelect();
+          return;
+        }
+
+        const idx = selectedUnit
+          ? playerUnits.findIndex((u) => u.id === selectedUnit.id)
+          : -1;
+        const next =
+          idx === -1
+            ? playerUnits.find((u) => !u.hasMoved || !u.hasActed) ?? playerUnits[0]
+            : playerUnits[(idx + step + playerUnits.length) % playerUnits.length];
+
+        setSelectedUnitId(next.id);
+        const defaultAbility = !next.hasActed
+          ? next.abilities.find((ab) => ep >= ab.epCost) ?? next.abilities[0] ?? null
+          : null;
+        setActiveAbility(defaultAbility);
+        focusTileCoord(next.x, next.y);
+        soundEngine.playSelect();
+        return;
+      }
+
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight'
+      ) {
+        e.preventDefault();
+        const activeUnit = isPrebase
+          ? units.find((u) => u.id === prebaseSelectedUnitId)
+          : selectedUnit;
+        const base =
+          hoveredCoord ??
+          (activeUnit ? { x: activeUnit.x, y: activeUnit.y } : { x: 0, y: 0 });
+        const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+        const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        const nx = Math.max(0, Math.min(GRID_COLS - 1, base.x + dx));
+        const ny = Math.max(0, Math.min(GRID_ROWS - 1, base.y + dy));
+        focusTileCoord(nx, ny);
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const inGrid = Boolean(activeEl?.closest('[data-board-grid="true"]'));
+        const isInteractiveOutsideGrid = Boolean(
+          activeEl &&
+            !inGrid &&
+            ['BUTTON', 'A', 'SELECT', 'INPUT', 'TEXTAREA'].includes(activeEl.tagName)
+        );
+        if (isInteractiveOutsideGrid) return;
+
+        e.preventDefault();
+        if (isPrebase) {
+          if (hoveredCoord) {
+            handleTileClick(hoveredCoord.x, hoveredCoord.y);
+          } else if (prebaseReachableTiles.length > 0) {
+            focusTileCoord(prebaseReachableTiles[0].x, prebaseReachableTiles[0].y);
+          }
+          return;
+        }
+
+        if (hoveredCoord) {
+          if (
+            selectedUnit &&
+            selectedUnit.faction === 'PLAYER' &&
+            hoveredCoord.x === selectedUnit.x &&
+            hoveredCoord.y === selectedUnit.y
+          ) {
+            if (targetableTiles.length > 0) {
+              focusTileCoord(targetableTiles[0].x, targetableTiles[0].y);
+              return;
+            }
+            if (reachableTiles.length > 0) {
+              focusTileCoord(reachableTiles[0].x, reachableTiles[0].y);
+              return;
+            }
+          }
+          handleTileClick(hoveredCoord.x, hoveredCoord.y);
+        } else if (targetableTiles.length > 0) {
+          focusTileCoord(targetableTiles[0].x, targetableTiles[0].y);
+        } else if (reachableTiles.length > 0) {
+          focusTileCoord(reachableTiles[0].x, reachableTiles[0].y);
+        } else if (selectedUnit) {
+          focusTileCoord(selectedUnit.x, selectedUnit.y);
+        }
+        return;
+      }
+
+      if (!isPlayingTurn) return;
 
       if (e.key === ' ') {
         e.preventDefault();
         requestEndTurn();
       } else if (e.key.toLowerCase() === 'u') {
         handleUndo();
+      } else if (
+        e.key.toLowerCase() === 'w' &&
+        selectedUnit?.faction === 'PLAYER' &&
+        (!selectedUnit.hasMoved || !selectedUnit.hasActed)
+      ) {
+        e.preventDefault();
+        handleWaitUnit(selectedUnit.id);
       } else if (e.key === '1' && selectedUnit?.faction === 'PLAYER' && !selectedUnit.hasActed) {
         const ab = selectedUnit.abilities[0];
         if (ab && ep >= ab.epCost) setActiveAbility(ab);
@@ -2485,7 +2765,23 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [screenState, turnPhase, forecastModalOpen, selectedUnit, ep, requestEndTurn, handleUndo]);
+  }, [
+    screenState,
+    turnPhase,
+    forecastModalOpen,
+    units,
+    selectedUnit,
+    prebaseSelectedUnitId,
+    prebaseReachableTiles,
+    hoveredCoord,
+    targetableTiles,
+    reachableTiles,
+    ep,
+    requestEndTurn,
+    handleUndo,
+    handleWaitUnit,
+    handleTileClick,
+  ]);
 
   const toggleMute = () => {
     soundEngine.muted = !muted;
@@ -2517,23 +2813,26 @@ export default function App() {
       gainedSun += 5;
       gainedSha += 3;
       bossRewardNote = BOSS_ENCOUNTER_CONFIGS.PRISM_ARCHON.rewardSummary;
-      if (kennel.length < 6 && !kennel.some((c) => c.origin === 'BossClaim')) {
+      if (kennel.length < 9 && !kennel.some((c) => c.origin === 'BossClaim')) {
         setKennel((prev) => [
           ...prev,
           {
             id: makeId('comp-boss'),
-            name: 'Aerie Spotter Mk-II',
-            pilotName: 'Reclaimed Archon Scout',
-            unitClass: 'KESTREL',
+            name: 'Archon Gale Owl',
+            pilotName: 'Reclaimed Archon Frame',
+            unitClass: 'OWL',
             family: 'Avian',
             bondLevel: 1,
+            growthStage: 2,
+            battlesFought: 0,
             selectedPerks: {},
-            baseHp: 7,
+            baseHp: 8,
             baseMove: 4,
             baseArmor: 1,
             voice: 'Spotter',
             cooldownSeasons: 0,
             origin: 'BossClaim',
+            recruitedClan: 'PRISM_AERIE',
           },
         ]);
       }
@@ -2557,8 +2856,8 @@ export default function App() {
             updated.id !== selectedFront.territoryId &&
             updated.threat > updated.garrison
           ) {
-            const grudgeExtra = Math.floor((grudge[updated.clanId] ?? 0) / 50);
-            const effThreat = updated.threat + grudgeExtra;
+            const netMod = getNetClanThreatModifier(updated.clanId);
+            const effThreat = Math.max(1, updated.threat + netMod);
             const held = updated.garrison >= effThreat;
             resolutions.push({
               territoryName: updated.name,
@@ -2583,7 +2882,7 @@ export default function App() {
     });
     setCampaignSubView('SPOILS');
     setScreenState('CAMPAIGN_MAP');
-  }, [selectedFront, grudge, debriefVictory, kennel]);
+  }, [selectedFront, getNetClanThreatModifier, debriefVictory, kennel]);
 
   // --- Kennel Handlers ---
   const handleToggleDeploy = (companionId: string) => {
@@ -2660,7 +2959,7 @@ export default function App() {
   const handleBreedCompanions = (parentAId: string, parentBId: string) => {
     const pA = kennel.find((c) => c.id === parentAId);
     const pB = kennel.find((c) => c.id === parentBId);
-    if (!pA || !pB || pA.id === pB.id || pA.family !== pB.family || kennel.length >= 6 || sunpetals < 4) {
+    if (!pA || !pB || pA.id === pB.id || pA.family !== pB.family || kennel.length >= 9 || sunpetals < 4) {
       return;
     }
 
@@ -2672,6 +2971,8 @@ export default function App() {
       unitClass: pA.unitClass,
       family: pA.family,
       bondLevel: 1,
+      growthStage: 1,
+      battlesFought: 0,
       selectedPerks: {},
       baseHp: pA.baseHp,
       baseMove: pB.baseMove,
@@ -2679,6 +2980,7 @@ export default function App() {
       voice: childVoice,
       cooldownSeasons: 0,
       origin: 'Bred',
+      recruitedClan: pA.recruitedClan ?? 'SUNPETAL_KIN',
     };
 
     setSunpetals((s) => s - 4);
@@ -2691,6 +2993,145 @@ export default function App() {
     setDeployedCompanionIds((prev) => prev.filter((id) => id !== pA.id && id !== pB.id));
     soundEngine.playVictory();
   };
+
+  const buildCompanionFromCandidate = (cand: AdoptionCandidate): CompanionRecord => ({
+    id: makeId('comp-adopt'),
+    name: cand.name,
+    pilotName: cand.pilotName,
+    unitClass: cand.unitClass,
+    family: cand.family,
+    bondLevel: 1,
+    growthStage: 1,
+    battlesFought: 0,
+    selectedPerks: {},
+    baseHp: cand.baseHp,
+    baseMove: cand.baseMove,
+    baseArmor: cand.baseArmor,
+    voice: cand.voice,
+    cooldownSeasons: 0,
+    origin: 'Adopted',
+    recruitedClan: cand.clanId,
+  });
+
+  const handleAdoptCandidate = (cand: AdoptionCandidate) => {
+    if (sunpetals < cand.costSunpetals || kennel.length >= 9) return;
+    setSunpetals((s) => s - cand.costSunpetals);
+    setKennel((prev) => [...prev, buildCompanionFromCandidate(cand)]);
+    soundEngine.playTame();
+  };
+
+  const handleNurtureGrowth = (companionId: string) => {
+    const comp = kennel.find((c) => c.id === companionId);
+    if (!comp) return;
+    const curStage = resolveGrowthStage(comp);
+    if (curStage >= 3) return;
+    const cost = GROWTH_STAGE_META[curStage].nurtureCost;
+    if (sunpetals < cost) return;
+
+    const nextStage = (curStage + 1) as ConstructGrowthStage;
+    setSunpetals((s) => s - cost);
+    setKennel((prev) =>
+      prev.map((c) =>
+        c.id === companionId
+          ? {
+              ...c,
+              growthStage: nextStage,
+              battlesFought: Math.max(c.battlesFought ?? 0, nextStage === 2 ? 1 : 3),
+            }
+          : c
+      )
+    );
+    soundEngine.playVictory();
+  };
+
+  const handleResolveEncounterChoice = (
+    enc: HearthEncounterSpec,
+    choice: HearthEncounterChoice
+  ) => {
+    setVisitedEncounterIds((prev) => (prev.includes(enc.id) ? prev : [...prev, enc.id]));
+
+    if (choice.adoptCandidateId && kennel.length < 9) {
+      const cand = ADOPTION_SANCTUARY_POOL.find((c) => c.id === choice.adoptCandidateId);
+      if (cand) {
+        setKennel((prev) => [...prev, buildCompanionFromCandidate(cand)]);
+        setClanFavor((prev) => ({
+          ...prev,
+          [enc.clanId]: Math.min(100, (prev[enc.clanId] ?? 0) + 15),
+        }));
+        soundEngine.playTame();
+      }
+    }
+
+    if (choice.sunpetalsDelta) {
+      setSunpetals((s) => Math.max(0, s + choice.sunpetalsDelta!));
+    }
+    if (choice.shardsDelta) {
+      setShards((s) => Math.max(0, s + choice.shardsDelta!));
+    }
+    if (choice.grudgeDelta) {
+      const { clanId, amount } = choice.grudgeDelta;
+      setGrudge((prev) => ({
+        ...prev,
+        [clanId]: Math.max(0, (prev[clanId] ?? 0) + amount),
+      }));
+      if (amount < 0) {
+        setClanFavor((prev) => ({
+          ...prev,
+          [clanId]: Math.min(100, (prev[clanId] ?? 0) + 10),
+        }));
+      }
+    }
+    if (choice.reinforceGarrison) {
+      const boost = choice.reinforceGarrison;
+      setTerritories((prev) => {
+        const targetId =
+          prev.find((t) => t.id === 't-sunpetal-gate' && t.status === 'OWNED')?.id ??
+          prev.find((t) => t.status === 'OWNED')?.id;
+        return prev.map((t) =>
+          t.id === targetId ? { ...t, garrison: t.garrison + boost } : t
+        );
+      });
+    }
+    if (choice.promoteLowestGrowth) {
+      setKennel((prev) => {
+        let bestIdx = -1;
+        let lowestStage = 3;
+        prev.forEach((c, idx) => {
+          const st = resolveGrowthStage(c);
+          if (st < lowestStage) {
+            lowestStage = st;
+            bestIdx = idx;
+          }
+        });
+        if (bestIdx === -1) return prev;
+        return prev.map((c, idx) => {
+          if (idx !== bestIdx) return c;
+          const nextStage = Math.min(3, resolveGrowthStage(c) + 1) as ConstructGrowthStage;
+          return {
+            ...c,
+            growthStage: nextStage,
+            battlesFought: Math.max(c.battlesFought ?? 0, nextStage === 2 ? 1 : 3),
+          };
+        });
+      });
+    }
+    if (!choice.adoptCandidateId) {
+      soundEngine.playVictory();
+    }
+  };
+
+  const activeSeasonEncounter = useMemo(
+    () =>
+      HEARTH_ENCOUNTERS.find(
+        (e) => e.season === season && !visitedEncounterIds.includes(e.id)
+      ) ?? null,
+    [season, visitedEncounterIds]
+  );
+
+  const adoptionCandidates = useMemo(
+    () => getSeasonalAdoptionCandidates(season, kennel),
+    [season, kennel]
+  );
 
   const launchDrill = useCallback(
     (drill: TrainingDrillSpec) => {
@@ -2711,9 +3152,11 @@ export default function App() {
     setShards(4 + claimedDrillBonusIds.length);
     setTerritories(INITIAL_TERRITORIES);
     setGrudge(INITIAL_GRUDGE);
+    setClanFavor(INITIAL_FAVOR);
     setKennel(INITIAL_COMPANIONS);
     setDeployedCompanionIds(INITIAL_COMPANIONS.map((c) => c.id));
     setDefenseHistory([]);
+    setVisitedEncounterIds([]);
     setCampaignSubView('MAP');
     setCouncilFronts([]);
     setSelectedFront(null);
@@ -2723,6 +3166,11 @@ export default function App() {
     setLastSpoilsReport(null);
     setRunMode('CAMPAIGN');
     setScreenState('CAMPAIGN_MAP');
+    const s1Encounter = HEARTH_ENCOUNTERS.find((e) => e.season === 1) ?? null;
+    if (s1Encounter) {
+      setModalEncounter(s1Encounter);
+      setEncounterModalOpen(true);
+    }
     soundEngine.playSelect();
   }, [claimedDrillBonusIds.length]);
 
@@ -2742,8 +3190,14 @@ export default function App() {
         onStartCampaign={() => {
           setCampaignStarted(true);
           setRunMode('CAMPAIGN');
-          setCampaignSubView((prev) => (prev === 'RECON' && !selectedFront ? 'MAP' : prev));
+          const nextView =
+            campaignSubView === 'RECON' && !selectedFront ? 'MAP' : campaignSubView;
+          setCampaignSubView(nextView);
           setScreenState('CAMPAIGN_MAP');
+          if (nextView === 'MAP' && activeSeasonEncounter) {
+            setModalEncounter(activeSeasonEncounter);
+            setEncounterModalOpen(true);
+          }
         }}
         onStartFreshCampaign={handleStartFreshCampaign}
         onOpenBaseCamp={() => {
@@ -2752,6 +3206,7 @@ export default function App() {
           setScreenState('BASE_CAMP');
         }}
         onOpenTrialMode={() => {
+          setTrialReturnTo('TITLE_MENU');
           setRunMode('TRIAL');
           setScreenState('TRIAL_HUB');
         }}
@@ -2773,16 +3228,38 @@ export default function App() {
         season={season}
         hasSavedCampaign={campaignStarted}
         finalChoice={finalChoice}
+        sunpetals={sunpetals}
+        shards={shards}
+        kennel={kennel}
+        deployedIds={deployedCompanionIds}
+        adoptionCandidatesCount={adoptionCandidates.length}
+        activeSeasonEncounter={activeSeasonEncounter}
         completedDrillIds={completedDrillIds}
         drillBestGrades={drillBestGrades}
         claimedDrillBonusIds={claimedDrillBonusIds}
         initialTab={baseCampInitialTab}
         onLaunchDrill={launchDrill}
+        onToggleDeploy={handleToggleDeploy}
+        onOpenKennel={() => {
+          setBaseCampInitialTab('STABLES');
+          setKennelReturnTo('BASE_CAMP');
+          setScreenState('KENNEL');
+        }}
+        onOpenTrialMode={() => {
+          setBaseCampInitialTab('DISPATCH');
+          setTrialReturnTo('BASE_CAMP');
+          setRunMode('TRIAL');
+          setScreenState('TRIAL_HUB');
+        }}
         onEnterCampaign={() => {
           setCampaignStarted(true);
           setRunMode('CAMPAIGN');
           setCampaignSubView('MAP');
           setScreenState('CAMPAIGN_MAP');
+          if (activeSeasonEncounter) {
+            setModalEncounter(activeSeasonEncounter);
+            setEncounterModalOpen(true);
+          }
         }}
         onBack={() => setScreenState(baseCampReturnTo)}
       />
@@ -2791,103 +3268,228 @@ export default function App() {
 
   if (screenState === 'CAMPAIGN_MAP') {
     return (
-      <CampaignMap
-        season={season}
-        sunpetals={sunpetals}
-        shards={shards}
-        territories={territories}
-        grudge={grudge}
-        defenseHistory={defenseHistory}
-        subView={campaignSubView}
-        councilFronts={councilFronts}
-        selectedFront={selectedFront}
-        recon={recon}
-        selectedDoctrine={selectedDoctrine}
-        drillsCompletedCount={completedDrillIds.length}
-        lastSpoilsReport={lastSpoilsReport}
-        finalChoice={finalChoice}
-        onReturnTitle={() => setScreenState('TITLE_MENU')}
-        onOpenBaseCamp={(tab = 'DRILLS') => {
-          setBaseCampReturnTo('CAMPAIGN_MAP');
-          setBaseCampInitialTab(tab);
-          setScreenState('BASE_CAMP');
-        }}
-        onResetCampaign={handleStartFreshCampaign}
-        onOpenKennel={() => setScreenState('KENNEL')}
-        onOpenCouncil={openCouncil}
-        onPlanAttack={handlePlanAttack}
-        onSelectFront={(front) => {
-          setSelectedFront(front);
-          setRecon(EMPTY_RECON);
-          setCampaignSubView('RECON');
-        }}
-        onSelectDoctrine={(doctrine) => {
-          setSelectedDoctrine(doctrine);
-          soundEngine.playSelect();
-        }}
-        onBuyReconTier={(tier, cost) => {
-          if (shards < cost) return;
-          setShards((s) => s - cost);
-          setRecon((prev) => ({
-            ...prev,
-            tier1Units: tier === 1 ? true : prev.tier1Units,
-            tier2Weights: tier === 2 ? true : prev.tier2Weights,
-            tier3Timing: tier === 3 ? true : prev.tier3Timing,
-            tier4CounterHabit: tier === 4 ? true : prev.tier4CounterHabit,
-          }));
-          soundEngine.playSelect();
-        }}
-        onProceedToPrebase={() => {
-          if (selectedFront) {
-            enterPrebaseSetup(
-              selectedFront,
-              selectedFront.operationType === 'ASSAULT' ? selectedDoctrine : undefined
-            );
-          }
-        }}
-        onReinforceTerritory={(tid) => {
-          if (sunpetals < 3) return;
-          setSunpetals((s) => s - 3);
-          setTerritories((prev) =>
-            prev.map((t) => (t.id === tid ? { ...t, garrison: t.garrison + 1 } : t))
-          );
-          soundEngine.playHeal();
-        }}
-        onFinishSpoils={() => {
-          // Tick down Hearth cooldowns
-          setKennel((prev) =>
-            prev.map((c) => ({
-              ...c,
-              cooldownSeasons: Math.max(0, c.cooldownSeasons - 1),
-            }))
-          );
-          if (season >= 12) {
-            setCampaignSubView('EPILOGUE');
-          } else {
-            setSeason((s) => s + 1);
+      <>
+        <CampaignMap
+          season={season}
+          sunpetals={sunpetals}
+          shards={shards}
+          territories={territories}
+          grudge={grudge}
+          clanFavor={clanFavor}
+          defenseHistory={defenseHistory}
+          subView={campaignSubView}
+          councilFronts={councilFronts}
+          selectedFront={selectedFront}
+          recon={recon}
+          selectedDoctrine={selectedDoctrine}
+          drillsCompletedCount={completedDrillIds.length}
+          kennelCount={kennel.length}
+          activeSeasonEncounter={activeSeasonEncounter}
+          lastSpoilsReport={lastSpoilsReport}
+          finalChoice={finalChoice}
+          onReturnTitle={() => setScreenState('TITLE_MENU')}
+          onOpenBaseCamp={(tab = 'DRILLS') => {
+            setBaseCampReturnTo('CAMPAIGN_MAP');
+            setBaseCampInitialTab(tab);
+            setScreenState('BASE_CAMP');
+          }}
+          onResetCampaign={handleStartFreshCampaign}
+          onOpenKennel={() => {
+            setKennelReturnTo('CAMPAIGN_MAP');
+            setScreenState('KENNEL');
+          }}
+          onOpenRelations={() => {
+            setCampaignSubView('RELATIONS');
+            soundEngine.playSelect();
+          }}
+          onBackToMap={() => {
             setCampaignSubView('MAP');
-          }
-        }}
-        onChooseEpilogue={(choice) => {
-          setFinalChoice(choice);
-          soundEngine.playVictory();
-        }}
-      />
+            soundEngine.playSelect();
+          }}
+          onGiftShards={(clanId, shardAmount) => {
+            if (shards < shardAmount) return;
+            setShards((s) => s - shardAmount);
+            const isAllied =
+              clanId === 'ROOTWRIGHT_GUILD' ||
+              clanId === 'SUNKEN_LANTERNS' ||
+              clanId === 'DRIFT_WEAVERS';
+
+            if (isAllied) {
+              const favorGain = shardAmount === 4 ? 40 : 20;
+              setClanFavor((prev) => ({
+                ...prev,
+                [clanId]: Math.min(100, (prev[clanId] ?? 0) + favorGain),
+              }));
+              const curAct = season <= 4 ? 1 : season <= 8 ? 2 : 3;
+              setTerritories((prev) => {
+                const next = prev.map((t) => ({ ...t }));
+                const reinforceTargets = next
+                  .filter((t) => t.status === 'OWNED' || t.status === 'THREATENED')
+                  .sort((a, b) => b.threat - b.garrison - (a.threat - a.garrison));
+                const reinforceCount = shardAmount === 4 ? 2 : 1;
+                for (let i = 0; i < reinforceCount && i < reinforceTargets.length; i++) {
+                  const hit = reinforceTargets[i];
+                  const idx = next.findIndex((x) => x.id === hit.id);
+                  if (idx >= 0) next[idx] = { ...next[idx], garrison: next[idx].garrison + 1 };
+                }
+                if (shardAmount === 4) {
+                  const actThreat = next
+                    .filter((t) => t.act === curAct && t.threat > 1)
+                    .sort((a, b) => b.threat - a.threat)[0];
+                  if (actThreat) {
+                    const idx = next.findIndex((x) => x.id === actThreat.id);
+                    if (idx >= 0) {
+                      next[idx] = { ...next[idx], threat: Math.max(1, next[idx].threat - 1) };
+                    }
+                  }
+                }
+                return next;
+              });
+            } else {
+              const grudgeDrop = shardAmount === 4 ? 50 : 25;
+              const favorGain = shardAmount === 4 ? 30 : 15;
+              setGrudge((prev) => ({
+                ...prev,
+                [clanId]: Math.max(0, (prev[clanId] ?? 0) - grudgeDrop),
+              }));
+              setClanFavor((prev) => ({
+                ...prev,
+                [clanId]: Math.min(100, (prev[clanId] ?? 0) + favorGain),
+              }));
+              setTerritories((prev) => {
+                if (shardAmount === 4) {
+                  return prev.map((t) =>
+                    t.clanId === clanId && t.threat > 1
+                      ? { ...t, threat: Math.max(1, t.threat - 1) }
+                      : t
+                  );
+                }
+                const candidate = prev
+                  .filter((t) => t.clanId === clanId && t.status !== 'LOST' && t.threat > 1)
+                  .sort((a, b) => b.threat - a.threat)[0];
+                if (!candidate) return prev;
+                return prev.map((t) =>
+                  t.id === candidate.id ? { ...t, threat: Math.max(1, t.threat - 1) } : t
+                );
+              });
+              setCouncilFronts((prev) =>
+                prev.map((f) =>
+                  f.clanId === clanId ? { ...f, threat: Math.max(1, f.threat - 1) } : f
+                )
+              );
+            }
+            soundEngine.playHeal();
+          }}
+          onOpenCouncil={openCouncil}
+          onOpenEncounter={() => {
+            if (activeSeasonEncounter) {
+              setModalEncounter(activeSeasonEncounter);
+              setEncounterModalOpen(true);
+            }
+          }}
+          onPlanAttack={handlePlanAttack}
+          onSelectFront={(front) => {
+            setSelectedFront(front);
+            setRecon(EMPTY_RECON);
+            setCampaignSubView('RECON');
+          }}
+          onSelectDoctrine={(doctrine) => {
+            setSelectedDoctrine(doctrine);
+            soundEngine.playSelect();
+          }}
+          onBuyReconTier={(tier, cost) => {
+            if (shards < cost) return;
+            setShards((s) => s - cost);
+            setRecon((prev) => ({
+              ...prev,
+              tier1Units: tier === 1 ? true : prev.tier1Units,
+              tier2Weights: tier === 2 ? true : prev.tier2Weights,
+              tier3Timing: tier === 3 ? true : prev.tier3Timing,
+              tier4CounterHabit: tier === 4 ? true : prev.tier4CounterHabit,
+            }));
+            soundEngine.playSelect();
+          }}
+          onProceedToPrebase={() => {
+            if (selectedFront) {
+              enterPrebaseSetup(
+                selectedFront,
+                selectedFront.operationType === 'ASSAULT' ? selectedDoctrine : undefined
+              );
+            }
+          }}
+          onReinforceTerritory={(tid) => {
+            if (sunpetals < 3) return;
+            setSunpetals((s) => s - 3);
+            setTerritories((prev) =>
+              prev.map((t) => (t.id === tid ? { ...t, garrison: t.garrison + 1 } : t))
+            );
+            soundEngine.playHeal();
+          }}
+          onFinishSpoils={() => {
+            // Tick down Hearth cooldowns
+            setKennel((prev) =>
+              prev.map((c) => ({
+                ...c,
+                cooldownSeasons: Math.max(0, c.cooldownSeasons - 1),
+              }))
+            );
+            if (season >= 12) {
+              setCampaignSubView('EPILOGUE');
+            } else {
+              const nextSeason = season + 1;
+              setSeason(nextSeason);
+              setCampaignSubView('MAP');
+              const nextEnc = HEARTH_ENCOUNTERS.find(
+                (e) => e.season === nextSeason && !visitedEncounterIds.includes(e.id)
+              );
+              if (nextEnc) {
+                setModalEncounter(nextEnc);
+                setEncounterModalOpen(true);
+              }
+            }
+          }}
+          onChooseEpilogue={(choice) => {
+            setFinalChoice(choice);
+            soundEngine.playVictory();
+          }}
+        />
+        <HearthEncounterModal
+          open={encounterModalOpen}
+          encounter={modalEncounter}
+          kennelCount={kennel.length}
+          onSelectChoice={handleResolveEncounterChoice}
+          onClose={() => {
+            setEncounterModalOpen(false);
+            setModalEncounter(null);
+          }}
+          onOpenKennel={() => {
+            setEncounterModalOpen(false);
+            setModalEncounter(null);
+            setKennelReturnTo('CAMPAIGN_MAP');
+            setScreenState('KENNEL');
+          }}
+        />
+      </>
     );
   }
 
   if (screenState === 'KENNEL') {
     return (
       <KennelView
+        season={season}
         kennel={kennel}
         deployedIds={deployedCompanionIds}
         sunpetals={sunpetals}
+        adoptionCandidates={adoptionCandidates}
         onToggleDeploy={handleToggleDeploy}
         onUpgradeBond={handleUpgradeBond}
         onSetLoadoutSlot={handleSetLoadoutSlot}
+        onAdoptCandidate={handleAdoptCandidate}
+        onNurtureGrowth={handleNurtureGrowth}
         onReleaseCompanion={handleReleaseCompanion}
         onBreedCompanions={handleBreedCompanions}
-        onBack={() => setScreenState('CAMPAIGN_MAP')}
+        backLabel={kennelReturnTo === 'BASE_CAMP' ? 'Back to Base Camp' : 'Back to Basin Map'}
+        onBack={() => setScreenState(kennelReturnTo)}
       />
     );
   }
@@ -2905,7 +3507,7 @@ export default function App() {
           setRunMode('TRIAL');
           launchBattleFromMission(tc.mission, 'Standard', 'TRIAL', tc.seed);
         }}
-        onBack={() => setScreenState('TITLE_MENU')}
+        onBack={() => setScreenState(trialReturnTo)}
       />
     );
   }
@@ -3105,6 +3707,7 @@ export default function App() {
           onDismissStoryBeat={() => setActiveStoryBeat(null)}
           isBossEncounter={Boolean(activeMission.isBossEncounter)}
           operationType={currentOpType}
+          mutatorId={runMode === 'DRILL' ? undefined : activeMission.mutatorId}
           turn={turn}
           totalTurns={activeMission.totalTurns}
           shrinesRemaining={shrinesRemaining}
@@ -3145,6 +3748,8 @@ export default function App() {
               terrainTemplateId={activeMission.terrainTemplateId}
               operationType={currentOpType}
               missionId={activeMission.id}
+              ep={ep}
+              mutatorId={runMode === 'DRILL' ? undefined : activeMission.mutatorId}
               popups={popups}
               banterBubbles={banterBubbles}
               banterEnabled={banterEnabled}
@@ -3167,6 +3772,7 @@ export default function App() {
                   : null
               }
               incomingWaveMarkers={incomingWaveMarkers}
+              turn={turn}
               onTileClick={handleTileClick}
               onTileHover={setHoveredCoord}
             />
@@ -3211,6 +3817,7 @@ export default function App() {
                 hoveredCoord={hoveredCoord}
                 activeAbility={activeAbility}
                 ep={ep}
+                mutatorId={runMode === 'DRILL' ? undefined : activeMission.mutatorId}
                 combatLog={combatLog}
                 onSelectAbility={setActiveAbility}
                 onWaitUnit={handleWaitUnit}

@@ -112,13 +112,22 @@ export const DrillDebriefModal: React.FC<DrillDebriefModalProps> = ({
               )}
             </div>
 
-            <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg p-4 space-y-1.5">
+            <div className="bg-[#f0fdf4] border border-[#bbf7d0] rounded-lg p-4 space-y-2">
               <div className="text-xs font-mono font-semibold text-[#1b4332]">
                 Model Learned · {drill.modelName} ({drill.subtitle})
               </div>
-              <p className="text-xs text-slate-700 leading-relaxed">{drill.howItWorks}</p>
+              <p className="text-xs text-slate-800 leading-relaxed">
+                <span className="font-semibold">Concept:</span> {drill.coreConcept}
+              </p>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                <span className="font-semibold text-[#1b4332]">In Real Life:</span>{' '}
+                {drill.realLifeApplication}
+              </p>
+              <p className="text-xs text-slate-700 leading-relaxed">
+                <span className="font-semibold">In Ironbloom:</span> {drill.howItWorks}
+              </p>
               <p className="text-xs font-semibold text-[#1b4332] leading-relaxed">
-                How to use it in Campaign: {drill.campaignTransferTip}
+                Campaign Transfer: {drill.campaignTransferTip}
               </p>
             </div>
           </div>

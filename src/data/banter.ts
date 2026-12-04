@@ -72,6 +72,72 @@ const CLASS_BANTER_LINES: Record<UnitClass, BanterLineSet> = {
       'Got the crate! Extraction vector set!',
     ],
   },
+  MOSSBACK: {
+    PREBASE_DEPLOY: [
+      'Rootwright stone anchors planted.',
+      'Shell braced—let them try to breach.',
+      'Moss and granite do not yield.',
+    ],
+    CRITICAL_ATTACK: [
+      'Stone meets shell—clear the lane!',
+      'Tectonic impact!',
+      'Driven back into bedrock!',
+    ],
+    TAKING_DAMAGE: [
+      'Only chipped the moss!',
+      'Carapace absorbed the worst of it.',
+      'Still rooted. Barely felt that.',
+    ],
+    SUPPORT_OR_TRAP: [
+      'Bramble ward holding strong.',
+      'Roots woven across the flagstones.',
+      'Stone shield anchored!',
+    ],
+  },
+  BADGER: {
+    PREBASE_DEPLOY: [
+      'Lantern coils charged—ready to sap!',
+      'Give me an open conduit and a target.',
+      'Sparks primed for ambush lanes.',
+    ],
+    CRITICAL_ATTACK: [
+      'Arc flash right on target!',
+      'Circuit overloaded!',
+      'Marked for follow-up—light them up!',
+    ],
+    TAKING_DAMAGE: [
+      'Watch the lantern glass!',
+      'Brass plating dinged—coils intact.',
+      'Hotter than expected—backing off!',
+    ],
+    SUPPORT_OR_TRAP: [
+      'Sapper charge armed and ticking.',
+      'Conduit siphon online!',
+      'Step right into the fuse.',
+    ],
+  },
+  OWL: {
+    PREBASE_DEPLOY: [
+      'Thermal currents mapped—gliding.',
+      'Wings tuned to Basin updrafts.',
+      'Watching every angle from above.',
+    ],
+    CRITICAL_ATTACK: [
+      'Tempest gust away!',
+      'Swept clean off the bridge!',
+      'Prism chime struck true!',
+    ],
+    TAKING_DAMAGE: [
+      'Feathers rattled—rebalancing!',
+      'Updraft caught me—still flying.',
+      'Optics misted—regaining altitude!',
+    ],
+    SUPPORT_OR_TRAP: [
+      'Sunburst chime mending the frame.',
+      'Gale ward placed gently.',
+      'Feather snare threaded into stone.',
+    ],
+  },
   HOUND: {
     PREBASE_DEPLOY: [
       'Cinder vents primed!',

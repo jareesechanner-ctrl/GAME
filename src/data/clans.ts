@@ -9,6 +9,7 @@ import {
   EnemyUnitClass,
   MissionConfig,
   OperationType,
+  SectorMutatorId,
   WaveSpawn,
   WaveSpawnItem,
 } from '../types/game';
@@ -100,6 +101,48 @@ export const CLAN_PROFILES: Record<ClanId, ClanProfile> = {
     targetPriorityLabel: 'Exploits your repeated fortification or cover habit',
     counterHabit: 'Adapts unit mix to punish your last 3 defensive setups.',
     counterLesson: 'Do not repeat the same fortification or positioning pattern.',
+  },
+  ROOTWRIGHT_GUILD: {
+    id: 'ROOTWRIGHT_GUILD',
+    name: 'Rootwright Guild',
+    style: 'Allied · Living Stone & Mossbacks',
+    actIntro: 'Subterranean stone-shapers who tend crystal plinths and raise armored Mossback Sentinels.',
+    primaryColor: '#15803d',
+    secondaryColor: '#f5efe6',
+    unitPool: [],
+    approachWeights: [],
+    waveTimingLabel: 'Allied Guild',
+    targetPriorityLabel: 'Fortify Plinths & Stone Bulwarks',
+    counterHabit: 'Crafts armored Mossback shells and deep sanctuary pillars.',
+    counterLesson: 'Pair heavy armor with collision pushes.',
+  },
+  SUNKEN_LANTERNS: {
+    id: 'SUNKEN_LANTERNS',
+    name: 'Sunken Lanterns',
+    style: 'Allied · Spark Sappers & Conduits',
+    actIntro: 'Clever conduit-tinkers dwelling below the Basin who train Lantern Badgers to sap enemy lines.',
+    primaryColor: '#d97706',
+    secondaryColor: '#1e293b',
+    unitPool: [],
+    approachWeights: [],
+    waveTimingLabel: 'Allied Tinkers',
+    targetPriorityLabel: 'Sapper Traps & Armor-Piercing Arcs',
+    counterHabit: 'Chains Marked targets with Ember Mines and Spark Lashes.',
+    counterLesson: 'Exploit Conduits and armor-piercing combos.',
+  },
+  DRIFT_WEAVERS: {
+    id: 'DRIFT_WEAVERS',
+    name: 'Drift-Weaver Nomads',
+    style: 'Allied · Sky-Bridgers & Glint Owls',
+    actIntro: 'High-canyon wind-cantors who bond with Glint Owls to sweep foes across chasms.',
+    primaryColor: '#0d9488',
+    secondaryColor: '#f8fafc',
+    unitPool: [],
+    approachWeights: [],
+    waveTimingLabel: 'Allied Nomads',
+    targetPriorityLabel: 'Long-Range Gales & Mend Chimes',
+    counterHabit: 'Uses 2-tile gusts and long-range healing chimes from safe perches.',
+    counterLesson: 'Control vertical lanes with ranged displacement.',
   },
 };
 
@@ -528,6 +571,7 @@ export function generateSeededRaidMission(params: {
   clanId: ClanId;
   terrainTemplateId: string;
   operationType?: OperationType;
+  mutatorId?: SectorMutatorId;
   seed: number;
   difficulty: Difficulty;
   threat: number;
@@ -544,6 +588,7 @@ export function generateSeededRaidMission(params: {
     clanId,
     terrainTemplateId,
     operationType = 'DEFENSE',
+    mutatorId,
     seed,
     threat,
     defenseHistory = [],
@@ -764,6 +809,7 @@ export function generateSeededRaidMission(params: {
     briefing: briefingByMode[operationType],
     operationType,
     terrainTemplateId: template.id,
+    mutatorId,
     totalTurns: bossSpec ? Math.max(template.totalTurns, 5) : template.totalTurns,
     startingEp: bossSpec ? Math.max(template.startingEp, 3) : template.startingEp,
     terrainRows: template.terrainRows,

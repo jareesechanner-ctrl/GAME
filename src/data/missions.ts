@@ -3,6 +3,7 @@ import {
   BossId,
   ClanId,
   CompanionRecord,
+  ConstructGrowthStage,
   Difficulty,
   EnemyUnitClass,
   MissionConfig,
@@ -128,52 +129,213 @@ export function createPlayerUnit(
     };
   }
 
+  if (unitClass === 'KESTREL') {
+    return {
+      id,
+      name: 'Kestrel Scout',
+      pilotName: 'Tarin (Spotter)',
+      unitClass: 'KESTREL',
+      faction: 'PLAYER',
+      x,
+      y,
+      hp: 6,
+      maxHp: 6,
+      armor: 0,
+      moveRange: 4,
+      hasMoved: false,
+      hasActed: false,
+      abilities: [
+        {
+          id: 'prism-bolt',
+          name: 'Prism Bolt',
+          epCost: 0,
+          minRange: 2,
+          maxRange: 4,
+          damage: 2,
+          pushDistance: 0,
+          description: 'Long-range precision shot (range 2-4) for 2 dmg. Marks target (+1 next hit).',
+        },
+        {
+          id: 'gale-pulse',
+          name: 'Gale Pulse',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 3,
+          damage: 1,
+          pushDistance: 1,
+          description: 'Fires a concussive pulse up to 3 tiles for 1 dmg and 1-tile knockback.',
+        },
+        {
+          id: 'deploy-snare',
+          name: 'Deploy Snare',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 3,
+          damage: 0,
+          pushDistance: 0,
+          placeTrap: 'ROOT_SNARE',
+          description:
+            'Sets a Sunpetal Snare on an open tile (rng 1-3). Deals 1 dmg, roots foe, and cancels its attack.',
+        },
+      ],
+    };
+  }
+
+  if (unitClass === 'MOSSBACK') {
+    return {
+      id,
+      name: 'Mossback Sentinel',
+      pilotName: 'Bram (Rootwright)',
+      unitClass: 'MOSSBACK',
+      faction: 'PLAYER',
+      x,
+      y,
+      hp: 10,
+      maxHp: 10,
+      armor: 2,
+      moveRange: 3,
+      hasMoved: false,
+      hasActed: false,
+      abilities: [
+        {
+          id: 'tectonic-shove',
+          name: 'Tectonic Shove',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 1,
+          damage: 2,
+          pushDistance: 2,
+          description: 'Heavy living-stone slam dealing 2 dmg and driving foes 2 tiles back.',
+        },
+        {
+          id: 'bramble-ward',
+          name: 'Bramble Ward',
+          epCost: 1,
+          minRange: 0,
+          maxRange: 2,
+          damage: 0,
+          pushDistance: 0,
+          healAmount: 2,
+          shieldShrine: true,
+          description: 'Restores 2 HP + Shield to an ally construct, or shields a Sanctuary Plinth.',
+        },
+        {
+          id: 'granite-hurl',
+          name: 'Granite Hurl',
+          epCost: 1,
+          minRange: 2,
+          maxRange: 3,
+          damage: 2,
+          pushDistance: 1,
+          ignoreArmor: true,
+          description: 'Hurls a boulder (rng 2-3) dealing 2 armor-piercing dmg + 1-tile knockback.',
+        },
+      ],
+    };
+  }
+
+  if (unitClass === 'BADGER') {
+    return {
+      id,
+      name: 'Lantern Badger',
+      pilotName: 'Nyx (Spark-Tinker)',
+      unitClass: 'BADGER',
+      faction: 'PLAYER',
+      x,
+      y,
+      hp: 8,
+      maxHp: 8,
+      armor: 0,
+      moveRange: 4,
+      hasMoved: false,
+      hasActed: false,
+      abilities: [
+        {
+          id: 'spark-lash',
+          name: 'Spark Lash',
+          epCost: 0,
+          minRange: 1,
+          maxRange: 2,
+          damage: 2,
+          pushDistance: 0,
+          markTarget: true,
+          description: 'Lashes with copper coils (rng 1-2) for 2 dmg and Marks target (+1 next hit).',
+        },
+        {
+          id: 'sapper-mine',
+          name: 'Sapper Charge',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 3,
+          damage: 0,
+          pushDistance: 0,
+          placeTrap: 'EMBER_MINE',
+          description:
+            'Tosses a volatile Ember Mine up to 3 tiles (3 armor-piercing dmg + Mark on trigger).',
+        },
+        {
+          id: 'conduit-siphon',
+          name: 'Arc Detonation',
+          epCost: 1,
+          minRange: 1,
+          maxRange: 2,
+          damage: 3,
+          pushDistance: 1,
+          ignoreArmor: true,
+          description: 'Superheated blast (rng 1-2) dealing 3 armor-piercing dmg + 1-tile push.',
+        },
+      ],
+    };
+  }
+
+  // OWL
   return {
     id,
-    name: 'Kestrel Scout',
-    pilotName: 'Tarin (Spotter)',
-    unitClass: 'KESTREL',
+    name: 'Glint Owl',
+    pilotName: 'Lyra (Gale-Cantor)',
+    unitClass: 'OWL',
     faction: 'PLAYER',
     x,
     y,
-    hp: 6,
-    maxHp: 6,
+    hp: 7,
+    maxHp: 7,
     armor: 0,
     moveRange: 4,
     hasMoved: false,
     hasActed: false,
     abilities: [
       {
-        id: 'prism-bolt',
-        name: 'Prism Bolt',
+        id: 'tempest-wing',
+        name: 'Tempest Wing',
         epCost: 0,
-        minRange: 2,
-        maxRange: 4,
-        damage: 2,
-        pushDistance: 0,
-        description: 'Long-range precision shot (range 2-4) for 2 dmg. Marks target (+1 next hit).',
-      },
-      {
-        id: 'gale-pulse',
-        name: 'Gale Pulse',
-        epCost: 1,
         minRange: 1,
         maxRange: 3,
         damage: 1,
-        pushDistance: 1,
-        description: 'Fires a concussive pulse up to 3 tiles for 1 dmg and 1-tile knockback.',
+        pushDistance: 2,
+        description: 'Sweeps compressed wind (rng 1-3) for 1 dmg and hurls target 2 tiles back.',
       },
       {
-        id: 'deploy-snare',
-        name: 'Deploy Snare',
+        id: 'sunburst-chime',
+        name: 'Sunburst Chime',
         epCost: 1,
-        minRange: 1,
+        minRange: 0,
         maxRange: 3,
         damage: 0,
         pushDistance: 0,
-        placeTrap: 'ROOT_SNARE',
-        description:
-          'Sets a Sunpetal Snare on an open tile (rng 1-3). Deals 1 dmg, roots foe, and cancels its attack.',
+        healAmount: 2,
+        shieldShrine: true,
+        description: 'Long-range harmonic mend (rng 0-3): restores 2 HP + Shield to ally or Plinth.',
+      },
+      {
+        id: 'rift-gust',
+        name: 'Rift Gust',
+        epCost: 1,
+        minRange: 1,
+        maxRange: 3,
+        damage: 2,
+        pushDistance: 1,
+        markTarget: true,
+        description: 'Prism gale (rng 1-3) dealing 2 dmg, 1-tile push, and Marking the target.',
       },
     ],
   };
@@ -293,7 +455,155 @@ export const ALT_ABILITY_POOL: Record<PlayerUnitClass, Record<0 | 1 | 2, Ability
       description: 'Drops an Ember Mine from afar (rng 1-3). Detonates for 3 armor-piercing dmg + Mark.',
     },
   },
+  MOSSBACK: {
+    0: {
+      id: 'anchor-hook',
+      name: 'Root Anchor Pull',
+      epCost: 0,
+      minRange: 1,
+      maxRange: 2,
+      damage: 2,
+      pushDistance: 0,
+      pullDistance: 1,
+      description: 'Wrenches an enemy (rng 1-2) for 2 dmg and drags them 1 tile toward you.',
+    },
+    1: {
+      id: 'seismic-tremor',
+      name: 'Seismic Tremor',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 1,
+      damage: 2,
+      pushDistance: 1,
+      aoeAdjacentCaster: true,
+      description: 'Ground-shaking stomp hitting target and all adjacent foes for 2 dmg + 1 push.',
+    },
+    2: {
+      id: 'thorn-snare',
+      name: 'Thorn Snare',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 2,
+      damage: 0,
+      pushDistance: 0,
+      placeTrap: 'ROOT_SNARE',
+      description: 'Plants a living Root Snare on an open lane (rng 1-2) to root and cancel attacks.',
+    },
+  },
+  BADGER: {
+    0: {
+      id: 'volt-hook',
+      name: 'Volt Hook',
+      epCost: 0,
+      minRange: 2,
+      maxRange: 3,
+      damage: 1,
+      pushDistance: 0,
+      pullDistance: 1,
+      description: 'Magnetic copper tether (rng 2-3) dealing 1 dmg and pulling foe 1 tile closer.',
+    },
+    1: {
+      id: 'lantern-flash',
+      name: 'Lantern Flash',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 3,
+      damage: 2,
+      pushDistance: 1,
+      markTarget: true,
+      description: 'Blinding spark burst (rng 1-3) for 2 dmg, 1-tile knockback, and Marks target.',
+    },
+    2: {
+      id: 'coil-snare',
+      name: 'Coil Snare',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 2,
+      damage: 0,
+      pushDistance: 0,
+      placeTrap: 'ROOT_SNARE',
+      description: 'Anchors an arc Root Snare (rng 1-2) that cancels an enemy attack on entry.',
+    },
+  },
+  OWL: {
+    0: {
+      id: 'gale-talons',
+      name: 'Gale Talons',
+      epCost: 0,
+      minRange: 1,
+      maxRange: 2,
+      damage: 2,
+      pushDistance: 0,
+      pullDistance: 1,
+      description: 'Swooping talon grab (rng 1-2) dealing 2 dmg and pulling target 1 tile.',
+    },
+    1: {
+      id: 'beacon-lance',
+      name: 'Prism Lance',
+      epCost: 1,
+      minRange: 2,
+      maxRange: 4,
+      damage: 2,
+      pushDistance: 0,
+      ignoreArmor: true,
+      markTarget: true,
+      description: 'Focused skybeam (rng 2-4) dealing 2 armor-piercing dmg and Marking the foe.',
+    },
+    2: {
+      id: 'feather-snare',
+      name: 'Feather Snare',
+      epCost: 1,
+      minRange: 1,
+      maxRange: 3,
+      damage: 0,
+      pushDistance: 0,
+      placeTrap: 'ROOT_SNARE',
+      description: 'Weaves a wind-wire Snare (rng 1-3) to halt and cancel incoming charges.',
+    },
+  },
 };
+
+export const GROWTH_STAGE_META: Record<
+  ConstructGrowthStage,
+  {
+    label: string;
+    hpDelta: number;
+    primaryDmgDelta: number;
+    nextHint: string;
+    nurtureCost: number;
+    battlesNeeded: number;
+  }
+> = {
+  1: {
+    label: 'Sprout',
+    hpDelta: -1,
+    primaryDmgDelta: 0,
+    nextHint: 'Grow to Stage 2 (Awakened): +1 Max HP & unlocks full adult frame (1 Battle or 2 Sunpetals)',
+    nurtureCost: 2,
+    battlesNeeded: 1,
+  },
+  2: {
+    label: 'Awakened',
+    hpDelta: 0,
+    primaryDmgDelta: 0,
+    nextHint: 'Ascend to Stage 3 (Apex Bloom): +2 Max HP & +1 Primary Strike Damage (3 Battles or 4 Sunpetals)',
+    nurtureCost: 4,
+    battlesNeeded: 3,
+  },
+  3: {
+    label: 'Apex Bloom',
+    hpDelta: 2,
+    primaryDmgDelta: 1,
+    nextHint: 'Full Apex Bloom maturity reached.',
+    nurtureCost: 0,
+    battlesNeeded: 3,
+  },
+};
+
+export function resolveGrowthStage(companion: CompanionRecord): ConstructGrowthStage {
+  if (companion.growthStage) return companion.growthStage;
+  return companion.origin === 'Starter' ? 2 : 1;
+}
 
 export interface CompanionResolvedPreview {
   maxHp: number;
@@ -304,6 +614,9 @@ export interface CompanionResolvedPreview {
   altAbilities: AbilitySpec[];
   unlockedPerkLabels: string[];
   voiceEffect: string;
+  growthStage: ConstructGrowthStage;
+  growthLabel: string;
+  battlesFought: number;
 }
 
 function applyBonusesToAbility(
@@ -340,10 +653,12 @@ function applyBonusesToAbility(
 
 export function resolveCompanionPreview(companion: CompanionRecord): CompanionResolvedPreview {
   const base = createPlayerUnit(companion.unitClass, 0, 0);
-  let hpBonus = 0;
+  const growthStage = resolveGrowthStage(companion);
+  const growthSpec = GROWTH_STAGE_META[growthStage];
+  let hpBonus = growthSpec.hpDelta;
   let moveBonus = 0;
   let armorBonus = 0;
-  let damageBonus = 0;
+  let damageBonus = growthSpec.primaryDmgDelta;
   let pushBonus = 0;
   const unlockedPerkLabels: string[] = [];
 
@@ -359,7 +674,7 @@ export function resolveCompanionPreview(companion: CompanionRecord): CompanionRe
     unlockedPerkLabels.push(`Lv ${perkLevel.level}: ${perk.label} (${perk.effectSummary})`);
   }
 
-  const maxHp = Math.max(4, companion.baseHp + hpBonus);
+  const maxHp = Math.max(5, companion.baseHp + hpBonus);
   const moveRange = Math.max(2, companion.baseMove + moveBonus);
   const armor = Math.max(0, companion.baseArmor + armorBonus);
 
@@ -384,6 +699,9 @@ export function resolveCompanionPreview(companion: CompanionRecord): CompanionRe
     altAbilities,
     unlockedPerkLabels,
     voiceEffect: VOICE_EFFECT_LABELS[companion.voice],
+    growthStage,
+    growthLabel: growthSpec.label,
+    battlesFought: companion.battlesFought ?? 0,
   };
 }
 
@@ -691,6 +1009,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'Ancient rifts split the causeway. Knock enemies into Chasms for instant kills, yank them with Vine Lure, or trigger Volatile Pods.',
     operationType: 'DEFENSE',
+    mutatorId: 'SHIFTING_RIFT_TILES',
     totalTurns: 5,
     startingEp: 2,
     clanId: 'PRISM_AERIE',
@@ -738,6 +1057,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'Heavy Bastion Tortoises lead a coordinated assault on the central sanctuary. Control Conduits to fuel traps, Vine Lures, and Sunpetal Mending.',
     operationType: 'DEFENSE',
+    mutatorId: 'OVERCHARGED_CONDUITS',
     totalTurns: 5,
     startingEp: 3,
     clanId: 'STONEHIDE_BASTION',
@@ -786,6 +1106,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'Go on the offensive! Breach the Cinder Pack outpost and destroy both crimson Relay Beacons before Turn 5 ends, using Volatile Pods and traps to clear the defenders.',
     operationType: 'ASSAULT',
+    mutatorId: 'ASH_WINDS',
     totalTurns: 5,
     startingEp: 3,
     clanId: 'CINDER_PACK',
@@ -830,6 +1151,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'Cinder Pack raiders stockpiled stolen Sunpetal Cores inside the eastern Vault. Sprint in, seize the Core Crate at H3, and extract any carrier onto a western Extraction Pad (Col A) before Turn 5 ends!',
     operationType: 'CAPTURE_FLAG',
+    mutatorId: 'SOLAR_FLARE',
     totalTurns: 5,
     startingEp: 3,
     clanId: 'CINDER_PACK',
@@ -871,6 +1193,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'Seize Control Zones A, B, and C across the basin relays. Win immediately if your squad locks down all 3 zones at turn resolution, or finish Turn 5 controlling strictly more zones than the enemy!',
     operationType: 'ZONE_CONTROL',
+    mutatorId: 'BLOOM_SPORE_SURGE',
     totalTurns: 5,
     startingEp: 3,
     clanId: 'PRISM_AERIE',
@@ -912,6 +1235,7 @@ export const MISSIONS: MissionConfig[] = [
     briefing:
       'A collapsing Abyssal Storm swallows the outer arena ring each turn, dealing 2 armor-piercing damage to constructs caught outside. Fight inward, shove rivals into active Storm tiles, and be the last squad standing!',
     operationType: 'BATTLE_ROYALE',
+    mutatorId: 'ASH_WINDS',
     totalTurns: 5,
     startingEp: 3,
     clanId: 'STONEHIDE_BASTION',

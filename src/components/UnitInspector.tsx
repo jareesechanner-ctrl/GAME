@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Crosshair, Flame, Magnet, Shield, Sprout, Swords, Zap } from 'lucide-react';
-import { AbilitySpec, CombatEvent, GridCoord, Tile, Unit } from '../types/game';
+import { AbilitySpec, CombatEvent, GridCoord, SectorMutatorId, Tile, Unit } from '../types/game';
 import { canTameTarget, getUnitAt } from '../utils/tactics';
 import {
   TerrainIcon,
@@ -10,6 +10,7 @@ import {
 import { UNIT_ARCHETYPE_META, getUnitPortrait } from '../data/portraits';
 import { ClanEmblem } from './ClanEmblem';
 import { CLAN_PROFILES } from '../data/clans';
+import { getEffectiveAbilityRange } from '../data/mutators';
 
 interface UnitInspectorProps {
   tiles: Tile[][];
@@ -18,6 +19,7 @@ interface UnitInspectorProps {
   hoveredCoord: GridCoord | null;
   activeAbility: AbilitySpec | null;
   ep: number;
+  mutatorId?: SectorMutatorId;
   combatLog: CombatEvent[];
   onSelectAbility: (ability: AbilitySpec | null) => void;
   onWaitUnit: (unitId: string) => void;
@@ -105,6 +107,7 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
   hoveredCoord,
   activeAbility,
   ep,
+  mutatorId,
   combatLog,
   onSelectAbility,
   onWaitUnit,
@@ -357,6 +360,11 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                     const isActive = activeAbility?.id === ability.id;
                     const canAfford = ep >= ability.epCost;
                     const disabled = selectedUnit.hasActed || !canAfford;
+                    const effectiveMaxRange = getEffectiveAbilityRange(
+                      ability.maxRange,
+                      mutatorId
+                    );
+                    const rangeReduced = effectiveMaxRange < ability.maxRange;
 
                     return (
                       <button
@@ -378,10 +386,14 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                             </span>
                           </span>
                           <span className="text-xs font-mono tabular-nums text-slate-600 shrink-0">
-                            {ability.epCost > 0 ? `${ability.epCost} EP` : 'Free'} · Rng{' '}
-                            {ability.minRange === ability.maxRange
-                              ? ability.minRange
-                              : `${ability.minRange}-${ability.maxRange}`}
+                            {ability.epCost > 0 ? `${ability.epCost} EP` : 'Free'} ·{' '}
+                            <span className={rangeReduced ? 'text-[#c2410c] font-semibold' : ''}>
+                              Rng{' '}
+                              {ability.minRange === effectiveMaxRange
+                                ? effectiveMaxRange
+                                : `${ability.minRange}-${effectiveMaxRange}`}
+                              {rangeReduced ? ' (Ash)' : ''}
+                            </span>
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 mt-1 leading-relaxed">
@@ -481,6 +493,26 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                   {inspectedTile.trap === 'EMBER_MINE'
                     ? 'Ember Mine (3 armor-piercing dmg + Mark on entry)'
                     : 'Sunpetal Snare (1 dmg, roots & cancels enemy attack)'}
+                </p>
+              )}
+              {inspectedTile.hazardWarning === 'RIFT_OPEN' && (
+                <p className="text-[#6d28d9] font-medium mt-1">
+                  Abyssal Fissure Warning: Opens into a lethal Chasm at turn shift (2 dmg + emergency knock-off).
+                </p>
+              )}
+              {inspectedTile.hazardWarning === 'ASH_SQUALL' && (
+                <p className="text-[#c2410c] font-medium mt-1">
+                  Cinder Squall Lane: Erupts at turn shift for 1 dmg + 1-tile West push.
+                </p>
+              )}
+              {inspectedTile.hazardWarning === 'CONDUIT_SURGE' && (
+                <p className="text-[#0369a1] font-medium mt-1">
+                  Overcharged Arc Warning: Discharges 1 Shock dmg + 1-tile knockback at turn shift.
+                </p>
+              )}
+              {inspectedTile.hazardWarning === 'SPORE_POD' && (
+                <p className="text-[#15803d] font-medium mt-1">
+                  Spore Pod Sprout: Blooms into a Volatile Pod at turn shift.
                 </p>
               )}
             </div>

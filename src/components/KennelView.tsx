@@ -1,22 +1,33 @@
 import React, { useState } from 'react';
-import { ArrowLeft, HeartHandshake, Swords, Shield, Trash2 } from 'lucide-react';
-import { CompanionRecord } from '../types/game';
+import { ArrowLeft, HeartHandshake, Swords, Shield, Trash2, Sprout, Sparkles } from 'lucide-react';
+import { AdoptionCandidate, CompanionRecord } from '../types/game';
 import {
   BOND_PERK_TRACK,
   BOND_UPGRADE_COSTS,
   deriveOffspringVoice,
 } from '../data/campaign';
 import {
+  GROWTH_STAGE_META,
   VOICE_EFFECT_LABELS,
   resolveCompanionPreview,
 } from '../data/missions';
+import { CLAN_PROFILES } from '../data/clans';
+import { ClanEmblem } from './ClanEmblem';
 import { UnitSprite } from './UnitSprite';
-import { UNIT_PORTRAITS } from '../data/portraits';
+import {
+  BREEDING_LINEAGE_IMAGE,
+  TAME_VS_PRIZE_IMAGE,
+  UNIT_ARCHETYPE_META,
+  UNIT_PORTRAITS,
+  WILD_SANCTUARY_LINEUP,
+} from '../data/portraits';
 
 interface KennelViewProps {
+  season: number;
   kennel: CompanionRecord[];
   deployedIds: string[];
   sunpetals: number;
+  adoptionCandidates: AdoptionCandidate[];
   onToggleDeploy: (companionId: string) => void;
   onUpgradeBond: (companionId: string, level: number, choice: 'A' | 'B') => void;
   onSetLoadoutSlot: (
@@ -24,20 +35,28 @@ interface KennelViewProps {
     slotIndex: 0 | 1 | 2,
     mode: 'DEFAULT' | 'ALT'
   ) => void;
+  onAdoptCandidate: (candidate: AdoptionCandidate) => void;
+  onNurtureGrowth: (companionId: string) => void;
   onReleaseCompanion: (companionId: string) => void;
   onBreedCompanions: (parentAId: string, parentBId: string) => void;
+  backLabel?: string;
   onBack: () => void;
 }
 
 export const KennelView: React.FC<KennelViewProps> = ({
+  season,
   kennel,
   deployedIds,
   sunpetals,
+  adoptionCandidates,
   onToggleDeploy,
   onUpgradeBond,
   onSetLoadoutSlot,
+  onAdoptCandidate,
+  onNurtureGrowth,
   onReleaseCompanion,
   onBreedCompanions,
+  backLabel = 'Back to Basin Map',
   onBack,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(kennel[0]?.id ?? '');
@@ -48,6 +67,9 @@ export const KennelView: React.FC<KennelViewProps> = ({
 
   const selected = kennel.find((c) => c.id === selectedId) ?? kennel[0];
   const selectedPreview = selected ? resolveCompanionPreview(selected) : null;
+  const selectedGrowthSpec = selectedPreview
+    ? GROWTH_STAGE_META[selectedPreview.growthStage]
+    : null;
   const parentA = kennel.find((c) => c.id === parentAId) ?? kennel[0];
   const parentB = kennel.find((c) => c.id === parentBId) ?? kennel[1] ?? kennel[0];
 
@@ -57,7 +79,7 @@ export const KennelView: React.FC<KennelViewProps> = ({
     parentA!.family === parentB!.family &&
     parentA!.cooldownSeasons === 0 &&
     parentB!.cooldownSeasons === 0 &&
-    kennel.length < 6 &&
+    kennel.length < 9 &&
     sunpetals >= 4;
 
   const nextLevel = selected ? selected.bondLevel + 1 : 99;
@@ -79,10 +101,10 @@ export const KennelView: React.FC<KennelViewProps> = ({
             className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 hover:text-[#ea580c] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to Basin Map</span>
+            <span>{backLabel}</span>
           </button>
           <div className="text-xs font-mono tabular-nums text-slate-700">
-            Kennel {kennel.length}/6 · Deployed {deployedIds.length}/3 · Sunpetals {sunpetals}
+            Kennel {kennel.length}/9 · Deployed {deployedIds.length}/3 · Sunpetals {sunpetals}
           </div>
         </div>
       </header>
@@ -107,6 +129,10 @@ export const KennelView: React.FC<KennelViewProps> = ({
               const hpBonus = preview.maxHp - comp.baseHp;
               const moveBonus = preview.moveRange - comp.baseMove;
               const armorBonus = preview.armor - comp.baseArmor;
+              const archetype = UNIT_ARCHETYPE_META[comp.unitClass];
+              const clanOriginLabel = comp.recruitedClan
+                ? CLAN_PROFILES[comp.recruitedClan]?.name
+                : comp.origin;
 
               return (
                 <div
@@ -145,11 +171,11 @@ export const KennelView: React.FC<KennelViewProps> = ({
                           {comp.name}
                         </h3>
                         <span className="text-xs font-mono tabular-nums text-[#1b4332] font-semibold shrink-0">
-                          Bond Lv {comp.bondLevel}
+                          Stage {preview.growthStage}/3 · Bond {comp.bondLevel}
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 truncate">
-                        {comp.pilotName} · {comp.family} · {comp.voice} Voice
+                        {archetype.classTitle} · {comp.family} · {preview.growthLabel} · {comp.voice}
                       </div>
                       <div className="text-xs font-mono tabular-nums text-slate-800 mt-1.5">
                         HP {preview.maxHp}
@@ -175,7 +201,7 @@ export const KennelView: React.FC<KennelViewProps> = ({
                     <span className="text-[11px] font-mono text-slate-500 truncate">
                       {comp.cooldownSeasons > 0
                         ? `Hearth Cooldown (${comp.cooldownSeasons} season)`
-                        : comp.origin}
+                        : `${clanOriginLabel} · ${comp.pilotName}`}
                     </span>
                     <button
                       type="button"
@@ -197,18 +223,126 @@ export const KennelView: React.FC<KennelViewProps> = ({
               );
             })}
           </div>
+
+          {/* Construct Adoption Sanctuary */}
+          <div className="pt-2 space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sprout className="w-4 h-4 text-[#1b4332]" />
+                <h2 className="font-display text-xl font-bold text-slate-900">
+                  Basin Adoption Sanctuary (Season {season})
+                </h2>
+              </div>
+              <span className="text-xs font-mono text-slate-500">
+                Adopt Sprout constructs from allied guilds &amp; wandering strays ({kennel.length}/9 berths)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <div className="sm:col-span-8 rounded-lg border border-slate-300 bg-white overflow-hidden flex flex-col">
+                <img
+                  src={WILD_SANCTUARY_LINEUP}
+                  alt="Ligne-claire lineup of wild Ridge Boar, River Otter, and Moss-Stone Stag constructs"
+                  referrerPolicy="no-referrer"
+                  className="w-full flex-1 aspect-[16/9] object-contain bg-[#faf6f0] p-1.5"
+                />
+                <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-600 border-t border-slate-200 truncate">
+                  Wild Basin Constructs · Ridge Boar, River Otter &amp; Moss-Stone Stag
+                </div>
+              </div>
+              <div className="sm:col-span-4 rounded-lg border border-slate-300 bg-white overflow-hidden flex flex-col">
+                <img
+                  src={TAME_VS_PRIZE_IMAGE}
+                  alt="Wild Tame construct compared with armored Rival Prize capture"
+                  referrerPolicy="no-referrer"
+                  className="w-full flex-1 aspect-[16/9] sm:aspect-auto object-cover bg-[#faf6f0]"
+                />
+                <div className="px-2.5 py-1.5 text-[11px] font-mono text-slate-600 border-t border-slate-200 truncate">
+                  Wild Tame vs. Rival Prize
+                </div>
+              </div>
+            </div>
+
+            {adoptionCandidates.length === 0 ? (
+              <div className="p-4 rounded-xl border border-slate-300 bg-white text-xs text-slate-600">
+                All seasonal Sanctuary Sprouts have already joined your Kennel. You can also tame Wild or Rival Prize constructs on Basin battlefields, or pair matching families at the Breeding Hearth.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3">
+                {adoptionCandidates.map((cand) => {
+                  const candArchetype = UNIT_ARCHETYPE_META[cand.unitClass];
+                  const clanName = CLAN_PROFILES[cand.clanId]?.name ?? cand.clanId;
+                  const canAfford = sunpetals >= cand.costSunpetals;
+                  const hasRoom = kennel.length < 9;
+
+                  return (
+                    <div
+                      key={cand.id}
+                      className="p-4 rounded-xl border border-slate-300 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div className="w-14 h-14 rounded-lg bg-[#faf6f0] border border-slate-300 overflow-hidden flex items-center justify-center shrink-0">
+                          {!imgErrors[cand.id] ? (
+                            <img
+                              src={UNIT_PORTRAITS[cand.unitClass]}
+                              alt={cand.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setImgErrors((prev) => ({ ...prev, [cand.id]: true }))
+                              }
+                              className="w-full h-full object-cover object-top"
+                            />
+                          ) : (
+                            <UnitSprite unitClass={cand.unitClass} className="w-10 h-10" />
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ClanEmblem clanId={cand.clanId} className="w-4 h-4 shrink-0" />
+                            <h3 className="font-display text-base font-bold text-slate-900">
+                              {cand.name}
+                            </h3>
+                            <span className="text-xs font-mono text-[#1b4332] font-semibold">
+                              {candArchetype.classTitle}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                            {clanName} · {cand.family} · {cand.voice} Voice · Stage 1 Sprout (HP {Math.max(5, cand.baseHp - 1)} · Move {cand.baseMove} · Armor {cand.baseArmor})
+                          </div>
+                          <p className="text-xs text-slate-600 leading-snug">
+                            {cand.storyBlurb}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canAfford || !hasRoom}
+                        onClick={() => onAdoptCandidate(cand)}
+                        className="px-4 py-2 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {!hasRoom
+                          ? 'Kennel Full (9/9)'
+                          : `Adopt (${cand.costSunpetals} Sunpetals)`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Right: Effective Stats, Skill Loadout, Bond Progression & Breeding Hearth */}
         <aside className="lg:col-span-5 space-y-5">
-          {selected && selectedPreview && (
+          {selected && selectedPreview && selectedGrowthSpec && (
             <>
               {/* Bond Progression & Live Effective Stats */}
               <div className="bg-white border border-slate-300 rounded-xl p-5 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs font-mono text-slate-500">
-                      {selected.origin} · {selected.family}
+                      {selected.recruitedClan ? CLAN_PROFILES[selected.recruitedClan].name : selected.origin} · {selected.family} · {UNIT_ARCHETYPE_META[selected.unitClass].classTitle}
                     </div>
                     <h2 className="font-display text-xl font-bold text-slate-900 mt-0.5">
                       {selected.name} · Bond Lv {selected.bondLevel}/5
@@ -267,6 +401,32 @@ export const KennelView: React.FC<KennelViewProps> = ({
                         </div>
                       ))}
                     </div>
+                  )}
+                </div>
+
+                {/* Growth & Awakening Stage */}
+                <div className="p-3 rounded-lg bg-[#f0fdf4] border border-[#bbf7d0] space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#1b4332]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Growth Stage {selectedPreview.growthStage}/3 · {selectedPreview.growthLabel}
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-600">
+                      Battles {selectedPreview.battlesFought}/{selectedGrowthSpec.battlesNeeded}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-700 leading-snug">
+                    {selectedGrowthSpec.nextHint}
+                  </p>
+                  {selectedPreview.growthStage < 3 && (
+                    <button
+                      type="button"
+                      disabled={sunpetals < selectedGrowthSpec.nurtureCost}
+                      onClick={() => onNurtureGrowth(selected.id)}
+                      className="w-full py-1.5 px-3 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Nurture to Next Stage ({selectedGrowthSpec.nurtureCost} Sunpetals)
+                    </button>
                   )}
                 </div>
 
@@ -451,6 +611,15 @@ export const KennelView: React.FC<KennelViewProps> = ({
                   Deterministic inheritance · Cost 4 Sunpetals · Parents rest 1 season
                 </div>
               </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-[#faf6f0] overflow-hidden">
+              <img
+                src={BREEDING_LINEAGE_IMAGE}
+                alt="Deterministic breeding lineage showing Parent A Body and Parent B Gait combining into an offspring construct"
+                referrerPolicy="no-referrer"
+                className="w-full aspect-[16/9] object-contain bg-[#f6efe2] p-1"
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
