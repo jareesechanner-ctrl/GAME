@@ -139,6 +139,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
     finalX: number;
     finalY: number;
     label: string;
+    isHazard?: boolean;
   } | null = null;
 
   const dispDist =
@@ -166,9 +167,22 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
         : computePushVector(selectedUnit.x, selectedUnit.y, targetUnit.x, targetUnit.y);
       const res = previewPush(targetUnit, vec.x, vec.y, dispDist, tiles, units);
       let label = isPullPreview ? 'Pull' : 'Push';
+
+      // A pushed unit comes to rest on (finalX, finalY). If that tile carries a
+      // telegraphed mutator hazard, landing an enemy there sets up a next-turn
+      // payoff — surface it so the player can read the shove the sector tips promise.
+      const landTile = tiles[res.finalY]?.[res.finalX];
+      let hazardLabel: string | null = null;
+      if (res.collisionType !== 'CHASM' && res.collisionType !== 'VOLATILE_POD') {
+        if (landTile?.hazardWarning === 'RIFT_OPEN') hazardLabel = '→ Rift Trap!';
+        else if (landTile?.hazardWarning === 'ASH_SQUALL') hazardLabel = '→ Squall Lane';
+        else if (landTile?.hazardWarning === 'CONDUIT_SURGE') hazardLabel = '→ Arc Surge';
+      }
+
       if (res.collisionType === 'CHASM') label = 'Chasm Kill!';
       else if (res.collisionType === 'VOLATILE_POD') label = 'Volatile Blast!';
       else if (res.collisionType === 'MONOLITH') label = 'Monolith +2';
+      else if (hazardLabel) label = hazardLabel;
       else if (res.collisionType === 'UNIT') label = 'Collision +1';
       else if (res.collisionType === 'BEACON') label = 'Beacon +1';
       else if (res.collisionType === 'EDGE' || res.collisionType === 'SHRINE') {
@@ -181,6 +195,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
         finalX: res.finalX,
         finalY: res.finalY,
         label,
+        isHazard: Boolean(hazardLabel),
       };
     }
   }
@@ -981,8 +996,18 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       {pushPreviewData &&
                         pushPreviewData.finalX === x &&
                         pushPreviewData.finalY === y && (
-                          <div className="absolute inset-0.5 rounded-md border-2 border-[#fb923c] bg-[#ea580c]/25 pointer-events-none flex items-end justify-center pb-0.5 z-20">
-                            <span className="inline-flex items-center gap-1 px-1 py-0.5 bg-[#0f172a] text-white text-[9px] font-mono font-semibold rounded-xs whitespace-nowrap shadow-sm">
+                          <div
+                            className={`absolute inset-0.5 rounded-md border-2 pointer-events-none flex items-end justify-center pb-0.5 z-20 ${
+                              pushPreviewData.isHazard
+                                ? 'border-[#f87171] bg-[#b91c1c]/30 animate-pulse'
+                                : 'border-[#fb923c] bg-[#ea580c]/25'
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex items-center gap-1 px-1 py-0.5 text-white text-[9px] font-mono font-semibold rounded-xs whitespace-nowrap shadow-sm ${
+                                pushPreviewData.isHazard ? 'bg-[#7f1d1d]' : 'bg-[#0f172a]'
+                              }`}
+                            >
                               {hoverAbilityPreview?.isLethal && (
                                 <Skull className="w-2.5 h-2.5 text-[#fca5a5]" />
                               )}
