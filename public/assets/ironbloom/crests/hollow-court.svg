@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" class="w-16 h-16" aria-label="Hollow Court Crest">
+            <path d="M 40,8 L 66,22 L 58,64 L 40,74 L 22,64 L 14,22 Z" fill="#0E1F31" stroke="#1D1C16" stroke-width="3"></path>
+            <path d="M 24,26 L 56,26 L 50,54 L 40,62 L 30,54 Z" fill="#A63429" stroke="#FEF9F0" stroke-width="2"></path>
+            <circle cx="33" cy="38" r="4" fill="#0E1F31"></circle>
+            <path d="M 44,32 L 54,44 L 44,48 Z" fill="#FEF9F0" fill-opacity="0.35" stroke="#FEF9F0" stroke-width="1.5" stroke-dasharray="3 2"></path>
+          </svg>

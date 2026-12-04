@@ -1,12 +1,13 @@
 import { BattleStoryBeat, BossId, ClanId, OperationType, Unit, UnitClass } from '../types/game';
 
+// Ironbloom production construct sprites (consistent hand-inked art, white-field portraits).
 export const UNIT_PORTRAITS: Record<UnitClass, string> = {
-  AILURUS: '/assets/aistudio/image_820712c8.png',
-  LYNX: '/assets/aistudio/image_b7891eb1.png',
-  KESTREL: '/src/assets/images/portrait_kestrel_tarin_1796268804506.jpg',
-  HOUND: '/src/assets/images/portrait_scorched_hound_1796268804938.jpg',
-  TORTOISE: '/src/assets/images/portrait_bastion_tortoise_1796268803843.jpg',
-  DRONE: '/src/assets/images/portrait_prism_drone_1796268805919.jpg',
+  AILURUS: '/assets/ironbloom/ailurus.jpeg',
+  LYNX: '/assets/ironbloom/lynx.jpeg',
+  KESTREL: '/assets/ironbloom/kestrel.jpeg',
+  HOUND: '/assets/ironbloom/hound.jpeg',
+  TORTOISE: '/assets/ironbloom/tortoise.jpeg',
+  DRONE: '/assets/ironbloom/drone.jpeg',
 };
 
 export const HOLLOW_ENVOY_PORTRAIT =
@@ -22,10 +23,10 @@ export const BOSS_PORTRAITS: Record<BossId, string> = {
 };
 
 export const CLAN_COMMANDER_PORTRAITS: Record<ClanId, string> = {
-  SUNPETAL_KIN: '/assets/aistudio/image_820712c8.png',
-  CINDER_PACK: '/src/assets/images/portrait_scorched_hound_1796268804938.jpg',
-  PRISM_AERIE: '/src/assets/images/portrait_prism_drone_1796268805919.jpg',
-  STONEHIDE_BASTION: '/src/assets/images/portrait_bastion_tortoise_1796268803843.jpg',
+  SUNPETAL_KIN: '/assets/ironbloom/ailurus.jpeg',
+  CINDER_PACK: '/assets/ironbloom/hound.jpeg',
+  PRISM_AERIE: '/assets/ironbloom/drone.jpeg',
+  STONEHIDE_BASTION: '/assets/ironbloom/tortoise.jpeg',
   HOLLOW_COURT: HOLLOW_ENVOY_PORTRAIT,
 };
 
@@ -70,11 +71,12 @@ export type BattlemapBiomeId =
   | 'citadel-outpost'
   | 'abyssal-crucible';
 
+// Ironbloom production battlemap backdrops (served build-safe from /public).
 export const BATTLEMAP_BACKDROPS: Record<BattlemapBiomeId, string> = {
-  'sunpetal-grove': '/src/assets/images/battlemap_sunpetal_grove_1796271740168.jpg',
-  'shattered-causeway': '/src/assets/images/battlemap_shattered_causeway_1796271740164.jpg',
-  'citadel-outpost': '/src/assets/images/battlemap_citadel_outpost_1796271740963.jpg',
-  'abyssal-crucible': '/src/assets/images/battlemap_abyssal_crucible_1796271742886.jpg',
+  'sunpetal-grove': '/assets/ironbloom/battlemaps/sunpetal-grove.jpg',
+  'shattered-causeway': '/assets/ironbloom/battlemaps/shattered-causeway.jpg',
+  'citadel-outpost': '/assets/ironbloom/battlemaps/citadel-outpost.jpg',
+  'abyssal-crucible': '/assets/ironbloom/battlemaps/abyssal-crucible.jpg',
 };
 
 export function getBattlemapForMission(
@@ -181,4 +183,13 @@ export const UNIT_ARCHETYPE_META: Record<UnitClass, UnitArchetypeMeta> = {
   },
 };
 
-export const BASIN_MAP_IMAGE = '/src/assets/images/basin_map_backdrop_1796268806164.jpg';
+export const BASIN_MAP_IMAGE = '/assets/ironbloom/battlemaps/basin-map.jpg';
+
+// Ironbloom human partner (pilot) full-body poses.
+export type PilotId = 'KAEL' | 'SORA' | 'TARIN';
+
+export const PILOT_PORTRAITS: Record<PilotId, string> = {
+  KAEL: '/assets/ironbloom/pilots/kael.png',
+  SORA: '/assets/ironbloom/pilots/sora.png',
+  TARIN: '/assets/ironbloom/pilots/tarin.png',
+};
