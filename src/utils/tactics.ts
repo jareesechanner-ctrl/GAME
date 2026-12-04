@@ -2957,6 +2957,49 @@ export function resolveTameTarget(
   };
 }
 
+/**
+ * Scores the hazard payoff of an enemy shoving `targetUnit` when attacking it
+ * from (fromX, fromY). Mirrors the player-facing push-into-hazard preview:
+ * the AI prefers attack angles that slam a construct into a chasm, a volatile
+ * pod, a monolith, or onto a telegraphed mutator tile. Returns a score bonus
+ * (0 when the shove achieves nothing). Positioning hazards for the enemy's own
+ * resting tile are handled separately by the storm/hazard penalty.
+ */
+export function scoreEnemyPushPayoff(
+  targetUnit: Unit,
+  fromX: number,
+  fromY: number,
+  pushDistance: number,
+  tiles: Tile[][],
+  units: Unit[]
+): number {
+  if (pushDistance <= 0) return 0;
+  const vec = computePushVector(fromX, fromY, targetUnit.x, targetUnit.y);
+  const res = previewPush(targetUnit, vec.x, vec.y, pushDistance, tiles, units);
+
+  if (res.instantKill) return 130; // shoved off a chasm edge — a free kill
+  if (res.collisionType === 'VOLATILE_POD') return 72; // chain detonation (armor-piercing)
+
+  const landTile = tiles[res.finalY]?.[res.finalX];
+  if (landTile?.hazardWarning === 'RIFT_OPEN') return 55; // tile cracks into a chasm next turn
+  if (res.collisionType === 'MONOLITH') return 30; // +2 collision damage
+  if (
+    landTile?.hazardWarning === 'CONDUIT_SURGE' ||
+    landTile?.hazardWarning === 'ASH_SQUALL'
+  ) {
+    return 18; // next-turn surge/squall chip + extra displacement
+  }
+  if (
+    res.collisionType === 'UNIT' ||
+    res.collisionType === 'BEACON' ||
+    res.collisionType === 'EDGE' ||
+    res.collisionType === 'SHRINE'
+  ) {
+    return 10; // +1 collision damage
+  }
+  return 0;
+}
+
 export function moveAndTelegraphEnemies(
   unitsIn: Unit[],
   tiles: Tile[][],
@@ -3069,12 +3112,20 @@ export function moveAndTelegraphEnemies(
       for (const tgt of allTargets) {
         const dist = manhattan(pos.x, pos.y, tgt.x, tgt.y);
         if (dist >= ability.minRange && dist <= effAbilityMaxRange) {
+          // Reward attack angles that shove a player construct into a hazard
+          // (chasm, volatile pod, monolith, or a telegraphed mutator tile).
+          const occ = getUnitAt(units, tgt.x, tgt.y);
+          const pushPayoff =
+            occ && occ.faction === 'PLAYER'
+              ? scoreEnemyPushPayoff(occ, pos.x, pos.y, ability.pushDistance, tiles, units)
+              : 0;
           const score =
             100 * tgt.priority +
             retreatBonus +
             zoneBonus +
             flagGuardBonus +
-            stormPenalty -
+            stormPenalty +
+            pushPayoff -
             manhattan(enemy.x, enemy.y, pos.x, pos.y);
           if (score > bestScore) {
             bestScore = score;
