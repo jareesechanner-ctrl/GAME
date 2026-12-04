@@ -15,6 +15,54 @@ import { BOND_PERK_TRACK } from './campaign';
 
 let unitCounter = 1;
 
+export function createConvoyUnit(
+  x: number,
+  y: number,
+  name = 'Supply Convoy'
+): Unit {
+  return {
+    id: `convoy-supply-${unitCounter++}`,
+    name,
+    pilotName: 'Ironbloom Caravan',
+    unitClass: 'MOSSBACK',
+    faction: 'PLAYER',
+    isConvoy: true,
+    x,
+    y,
+    hp: 9,
+    maxHp: 9,
+    armor: 1,
+    moveRange: 2,
+    hasMoved: false,
+    hasActed: false,
+    abilities: [
+      {
+        id: 'convoy-ram',
+        name: 'Cargo Ram',
+        epCost: 0,
+        minRange: 1,
+        maxRange: 1,
+        damage: 1,
+        pushDistance: 1,
+        description:
+          'Heavy bumper ram: deals 1 dmg and pushes an adjacent blocker 1 tile out of the convoy lane.',
+      },
+      {
+        id: 'convoy-brace',
+        name: 'Brace Convoy',
+        epCost: 0,
+        minRange: 0,
+        maxRange: 1,
+        damage: 0,
+        pushDistance: 0,
+        healAmount: 1,
+        description:
+          'Patches +1 Hull HP and raises a Shield barrier on the Convoy or an adjacent escort construct.',
+      },
+    ],
+  };
+}
+
 export function createPlayerUnit(
   unitClass: PlayerUnitClass,
   x: number,
@@ -970,12 +1018,12 @@ export const MISSIONS: MissionConfig[] = [
     clanId: 'CINDER_PACK',
     abilityTags: ['second_order', 'binding_constraint', 'margin_of_safety'],
     terrainRows: [
-      '..B..M..',
+      '..B.TM..',
+      'HS..C.H.',
+      '..MTP.B.',
+      '.B.T.M..',
       '.S..C...',
-      '..M.P.B.',
-      '.B...M..',
-      '.S..C...',
-      '..M...B.',
+      '..M.H.B.',
     ],
     playerSpawns: [
       { unitClass: 'AILURUS', x: 2, y: 1 },
@@ -1016,10 +1064,10 @@ export const MISSIONS: MissionConfig[] = [
     abilityTags: ['inversion', 'second_order', 'opportunity_cost'],
     terrainRows: [
       '..XX..M.',
-      '.S..CP..',
-      '..M..X..',
-      '.B..XX..',
-      '.S.CP...',
+      '.S.TCP..',
+      'H.M..X..',
+      '.B..XXH.',
+      '.S.CPT..',
       '..XX..B.',
     ],
     playerSpawns: [
@@ -1048,6 +1096,22 @@ export const MISSIONS: MissionConfig[] = [
         ],
       },
     ],
+    objectiveShift: {
+      id: 'shift-sector-02-convoy',
+      triggerTurn: 3,
+      kind: 'EMERGENCY_CONVOY_RESCUE',
+      title: 'Objective Shift · Salvage Caravan',
+      announcement:
+        'A stranded Sunpetal Salvage Convoy just reached the west span! Keep at least one Plinth standing OR escort the Convoy safely to the eastern Extract Pads (Col H)!',
+      speakerName: 'Sora · Lynx Warden',
+      roleLabel: 'Blossom Keeper',
+      portraitType: 'SORA',
+      spawnConvoyAt: { x: 0, y: 3 },
+      openExtractCoords: [
+        { x: 7, y: 1 },
+        { x: 7, y: 4 },
+      ],
+    },
   },
   {
     id: 'sector-03',
@@ -1063,12 +1127,12 @@ export const MISSIONS: MissionConfig[] = [
     clanId: 'STONEHIDE_BASTION',
     abilityTags: ['pareto', 'ooda', 'causal_reasoning'],
     terrainRows: [
-      '..M..B..',
-      '.B.C..M.',
-      'S..MP..X',
+      '..M.HB..',
+      'HBTC..M.',
+      'S..MPT.X',
       'S..B...X',
-      '.B.C..M.',
-      '..M..B..',
+      '.B.C.HM.',
+      '..MT.B..',
     ],
     playerSpawns: [
       { unitClass: 'LYNX', x: 1, y: 2 },
@@ -1113,10 +1177,10 @@ export const MISSIONS: MissionConfig[] = [
     abilityTags: ['second_order', 'pareto', 'ooda'],
     terrainRows: [
       '..B..M.E',
-      '.C..P...',
-      '..M..X..',
-      '....P.M.',
-      '.C...B..',
+      '.C..PH..',
+      '.HM.TX..',
+      '...TP.M.',
+      '.C..HB..',
       '..M..X.E',
     ],
     playerSpawns: [
@@ -1142,6 +1206,22 @@ export const MISSIONS: MissionConfig[] = [
         ],
       },
     ],
+    objectiveShift: {
+      id: 'shift-sector-04-core',
+      triggerTurn: 3,
+      kind: 'CORE_EJECTION_EXTRACT',
+      title: 'Objective Shift · Core Overcharge',
+      announcement:
+        'Unstable relays ejected an intact Vault Core at G3! Win by shattering all Beacons OR seizing the Core and extracting onto western Pads (A2 / A5)!',
+      speakerName: 'Kael · Ailurus Strider',
+      roleLabel: 'Outrider Vanguard',
+      portraitType: 'KAEL',
+      dropFlagAt: { x: 6, y: 2 },
+      openExtractCoords: [
+        { x: 0, y: 1 },
+        { x: 0, y: 4 },
+      ],
+    },
   },
   {
     id: 'sector-05',
@@ -1158,10 +1238,10 @@ export const MISSIONS: MissionConfig[] = [
     abilityTags: ['ooda', 'opportunity_cost', 'second_order'],
     terrainRows: [
       '..B..M..',
-      'Z.C..P..',
-      '..M..X.F',
-      '.B..M...',
-      'Z.C..P..',
+      'Z.CT.P..',
+      '.HM.TX.F',
+      '.B..MH..',
+      'Z.CT.P..',
       '..B..M..',
     ],
     playerSpawns: [
@@ -1200,10 +1280,10 @@ export const MISSIONS: MissionConfig[] = [
     abilityTags: ['pareto', 'binding_constraint', 'ooda'],
     terrainRows: [
       '..B..M..',
-      '.C.1..P.',
-      '..M.B.M.',
-      '.B..2..C',
-      '..P..3..',
+      '.C.1.HP.',
+      '.HM.B.M.',
+      '.BT.2..C',
+      '..P.T3..',
       '..M..B..',
     ],
     playerSpawns: [
@@ -1226,6 +1306,18 @@ export const MISSIONS: MissionConfig[] = [
         spawns: [{ unitClass: 'DRONE', x: 7, y: 4 }],
       },
     ],
+    objectiveShift: {
+      id: 'shift-sector-06-surge',
+      triggerTurn: 3,
+      kind: 'ZONE_SURGE_ESCALATION',
+      title: 'Objective Shift · Aerie Counter-Drop',
+      announcement:
+        'Prism Aerie deployed an emergency flank drop around Zone A! Hold 3/3 Zones at turn resolution or finish Turn 5 ahead—your squad surges +1 Bonus EP!',
+      speakerName: 'Tarin · Kestrel Scout',
+      roleLabel: 'Recon Spotter',
+      portraitType: 'TARIN',
+      extraSpawns: [{ unitClass: 'HOUND', x: 7, y: 0, clanId: 'PRISM_AERIE' }],
+    },
   },
   {
     id: 'sector-07',
@@ -1242,9 +1334,9 @@ export const MISSIONS: MissionConfig[] = [
     abilityTags: ['inversion', 'margin_of_safety', 'second_order'],
     terrainRows: [
       'X.B..B.X',
-      '.C.M..P.',
-      '.B.CB.M.',
-      '.P..BC..',
+      '.CHMT.P.',
+      '.B.CBHM.',
+      '.PT.BC..',
       '.M..P.C.',
       'X.B..B.X',
     ],
@@ -1267,5 +1359,161 @@ export const MISSIONS: MissionConfig[] = [
         ],
       },
     ],
+  },
+  {
+    id: 'sector-08',
+    sectorCode: 'Escort 08',
+    title: 'The Last Supply Convoy',
+    subtitle: 'Escort Convoy · Shepherd the armored wagon to East Extract (Col H)',
+    briefing:
+      'Guide the armored Supply Convoy across the shattered gorge from A3 to any eastern Extraction Pad (H2 or H5) before Turn 5 ends! Clear raiders from the convoy lane and watch for Cinder ambush shifts on Turn 3.',
+    operationType: 'ESCORT_CONVOY',
+    terrainTemplateId: 'supply-convoy',
+    mutatorId: 'ASH_WINDS',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'CINDER_PACK',
+    abilityTags: ['margin_of_safety', 'ooda', 'second_order'],
+    terrainRows: [
+      '..B..M.B',
+      '..HM.TXZ',
+      '.B..P...',
+      '..C.TM..',
+      '...X.HPZ',
+      '..B..M..',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 1 },
+      { unitClass: 'LYNX', x: 1, y: 3 },
+      { unitClass: 'KESTREL', x: 0, y: 4 },
+    ],
+    escortConvoySpawn: { x: 0, y: 2 },
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 4, y: 1 },
+      { unitClass: 'TORTOISE', x: 5, y: 3 },
+      { unitClass: 'DRONE', x: 6, y: 2 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [{ unitClass: 'HOUND', x: 6, y: 4 }],
+      },
+    ],
+    objectiveShift: {
+      id: 'shift-sector-08-roadblock',
+      triggerTurn: 3,
+      kind: 'CONVOY_AMBUSH_REROUTE',
+      title: 'Objective Shift · Cinder Roadblock',
+      announcement:
+        'Cinder interceptors ambushed the east bridge! Push through OR divert north—our pioneers opened a relief Extract Pad at H1!',
+      speakerName: 'Vael · Hearth Quartermaster',
+      roleLabel: 'Convoy Signal',
+      portraitType: 'VAEL',
+      openExtractCoords: [{ x: 7, y: 0 }],
+      extraSpawns: [
+        { unitClass: 'HOUND', x: 6, y: 1, clanId: 'CINDER_PACK' },
+        { unitClass: 'DRONE', x: 7, y: 3, clanId: 'CINDER_PACK' },
+      ],
+    },
+  },
+  {
+    id: 'sector-09',
+    sectorCode: 'Sector 09',
+    title: 'First-Principles Chokepoint',
+    subtitle: 'Ch.2 Challenge · Thicket slowdown, High Ground & Pod chain-clears',
+    briefing:
+      'Analyze the terrain geometry from first principles: Thickets double enemy movement cost while High Ground extends Kestrel range (+1). Bait armored Tortoises onto Volatile Pods and shatter both eastern Relay Beacons!',
+    operationType: 'ASSAULT',
+    terrainTemplateId: 'outpost-breach',
+    mutatorId: 'ASH_WINDS',
+    totalTurns: 5,
+    startingEp: 3,
+    clanId: 'CINDER_PACK',
+    abilityTags: ['binding_constraint', 'second_order', 'inversion'],
+    terrainRows: [
+      '.H.T.M.E',
+      '.B.TP.H.',
+      '.T.C.X..',
+      '.H.B.T..',
+      '.T.P.M..',
+      '..H.C..E',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 1 },
+      { unitClass: 'BADGER', x: 1, y: 4 },
+      { unitClass: 'KESTREL', x: 1, y: 0 },
+    ],
+    initialEnemies: [
+      { unitClass: 'TORTOISE', x: 4, y: 1 },
+      { unitClass: 'HOUND', x: 4, y: 3 },
+      { unitClass: 'DRONE', x: 6, y: 4 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'HOUND', x: 6, y: 1 },
+          { unitClass: 'DRONE', x: 7, y: 2 },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'sector-10',
+    sectorCode: 'Sector 10',
+    title: 'Grand Convergence Crucible',
+    subtitle: 'Ch.5 Convergence · Control A·B·C across High Ground, Thickets & Shifting Threats',
+    briefing:
+      'Every tactical model converges here: preserve Margin of Safety over Chasm edges, use High Ground sightlines over Thicket chokepoints, and secure Zones A, B, and C when the Hollow Court launches a Turn 3 counter-drop!',
+    operationType: 'ZONE_CONTROL',
+    terrainTemplateId: 'tri-sector-relay',
+    mutatorId: 'BLOOM_SPORE_SURGE',
+    totalTurns: 5,
+    startingEp: 4,
+    clanId: 'HOLLOW_COURT',
+    abilityTags: ['pareto', 'margin_of_safety', 'ooda', 'second_order'],
+    terrainRows: [
+      '.H.1.T.M',
+      '.T.C.P.H',
+      'B..2.X..',
+      '.H.M.T..',
+      '.T.3.P.B',
+      '..C.H..X',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 0, y: 2 },
+      { unitClass: 'MOSSBACK', x: 1, y: 3 },
+      { unitClass: 'OWL', x: 1, y: 0 },
+    ],
+    initialEnemies: [
+      { unitClass: 'TORTOISE', x: 5, y: 1 },
+      { unitClass: 'DRONE', x: 6, y: 3 },
+      { unitClass: 'HOUND', x: 5, y: 4 },
+      { unitClass: 'TORTOISE', x: 4, y: 2 },
+    ],
+    reinforcements: [
+      {
+        turn: 2,
+        spawns: [
+          { unitClass: 'HOUND', x: 7, y: 1 },
+          { unitClass: 'DRONE', x: 7, y: 4 },
+        ],
+      },
+    ],
+    objectiveShift: {
+      id: 'shift-sector-10-convergence',
+      triggerTurn: 3,
+      kind: 'ZONE_SURGE_ESCALATION',
+      title: 'Objective Shift · Hollow Court Escalation',
+      announcement:
+        'Hollow Court elites flanked Zone A while resonance surges +1 Bonus EP to your squad! Hold the majority of Zones through Turn 5!',
+      speakerName: 'Envoy Vael · Hollow Court',
+      roleLabel: 'Court Arbiter Signal',
+      portraitType: 'ENVOY',
+      extraSpawns: [
+        { unitClass: 'TORTOISE', x: 6, y: 0, clanId: 'HOLLOW_COURT' },
+        { unitClass: 'DRONE', x: 7, y: 3, clanId: 'HOLLOW_COURT' },
+      ],
+    },
   },
 ];

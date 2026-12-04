@@ -3,40 +3,55 @@ import { Volume2, VolumeX, RotateCcw, Pause, Undo2 } from 'lucide-react';
 import {
   AbilitySpec,
   AdoptionCandidate,
+  BasinPillars,
   BattleStoryBeat,
   CampaignSubView,
+  CarryoverStores,
   ClanId,
   CombatEvent,
   CombatVfx,
   CompanionRecord,
   ConstructGrowthStage,
   CouncilFront,
+  DecreeLogEntry,
   DefenseHistoryEntry,
+  DiagnosisQuestSpec,
   Difficulty,
+  DilemmaChoiceSpec,
+  FixOptionSpec,
   FloatingPopup,
   GameScreenState,
   GridCoord,
   HearthEncounterChoice,
   HearthEncounterSpec,
   MissionConfig,
+  ModelUsageTier,
   MoveSnapshot,
+  ObjectiveShiftSpec,
   OperationType,
   PrebasePlan,
+  ProblemMode,
+  QuestChoiceLogEntry,
   ReconState,
+  SettlementSupplyState,
   SolverPlanResult,
   StrikeDoctrine,
   TerritoryNode,
+  TerritoryStoryChoice,
   Tile,
+  TrackedModelId,
   TrainingDrillSpec,
   TrialAttemptTelemetry,
   TrialCaseSpec,
   TurnForecast,
   Unit,
   UnitBanterBubble,
+  WrongFixCarryoverPenalty,
 } from './types/game';
 import {
   GROWTH_STAGE_META,
   MISSIONS,
+  createConvoyUnit,
   createEnemyUnit,
   createPlayerUnit,
   createUnitFromCompanion,
@@ -51,6 +66,21 @@ import {
   deriveOffspringVoice,
   getSeasonalAdoptionCandidates,
 } from './data/campaign';
+import {
+  INITIAL_PILLARS,
+  PILLAR_ORDER,
+  findActivePillarCrisis,
+} from './data/dilemmas';
+import {
+  INITIAL_CARRYOVER_STORES,
+  INITIAL_MODEL_MASTERY,
+} from './data/quests';
+import {
+  Chapter1CommandOptionSpec,
+  ClanTradePartnerSpec,
+  INITIAL_SETTLEMENT_STATE,
+} from './data/settlement';
+import { TERRITORY_STORIES } from './data/territoryStories';
 import {
   BOSS_ENCOUNTER_CONFIGS,
   CLAN_PROFILES,
@@ -74,6 +104,7 @@ import {
   countActiveBeacons,
   countControlledZones,
   executeSingleEnemyIntent,
+  getConvoyStatus,
   getFlagStatus,
   getReachableTiles,
   getTargetableTiles,
@@ -106,6 +137,11 @@ import { TrialResultsView } from './components/TrialResultsView';
 import { BaseCampView, CampStationId } from './components/BaseCampView';
 import { BattleGuideBanner } from './components/BattleGuideBanner';
 import { HearthEncounterModal } from './components/HearthEncounterModal';
+import {
+  DialogueStartTarget,
+  PrologueChoiceOutcome,
+} from './components/ActOneDialogueScene';
+import { ClanMilestoneTradeOffer } from './data/clanRelations';
 
 type TurnPhase = 'PLAYER_TURN' | 'ENEMY_TURN';
 type RunMode = 'SKIRMISH' | 'CAMPAIGN' | 'TRIAL' | 'DRILL';
@@ -190,9 +226,9 @@ export default function App() {
   );
   const [campaignSubView, setCampaignSubView] = useState<CampaignSubView>(() => {
     const savedView = initialSave?.campaignSubView;
-    if (savedView === 'RECON' && !initialSave?.selectedFront) return 'MAP';
-    if (savedView === 'SPOILS' && !initialSave?.lastSpoilsReport) return 'MAP';
-    return savedView ?? 'MAP';
+    if (savedView === 'RECON' && !initialSave?.selectedFront) return 'WILLOWS_END';
+    if (savedView === 'SPOILS' && !initialSave?.lastSpoilsReport) return 'WILLOWS_END';
+    return savedView ?? 'WILLOWS_END';
   });
   const [councilFronts, setCouncilFronts] = useState<CouncilFront[]>(
     initialSave?.councilFronts ?? []
@@ -211,6 +247,7 @@ export default function App() {
     gainedSunpetals: number;
     gainedShards: number;
     bossRewardNote?: string;
+    pillarNotes?: string[];
     territoryResolutions: Array<{
       territoryName: string;
       garrison: number;
@@ -218,6 +255,49 @@ export default function App() {
       held: boolean;
     }>;
   } | null>(initialSave?.lastSpoilsReport ?? null);
+
+  // Reigns-Style Stewardship Pillars & Story Dilemma State
+  const [pillars, setPillars] = useState<BasinPillars>(() => ({
+    ...INITIAL_PILLARS,
+    ...(initialSave?.pillars ?? {}),
+  }));
+  const [storyFlags, setStoryFlags] = useState<string[]>(initialSave?.storyFlags ?? []);
+  const [decreeLog, setDecreeLog] = useState<DecreeLogEntry[]>(
+    initialSave?.decreeLog ?? []
+  );
+  const [currentChapter, setCurrentChapter] = useState<1 | 2 | 3 | 4 | 5>(
+    initialSave?.currentChapter ?? 1
+  );
+  const [questSeed, setQuestSeed] = useState<number>(initialSave?.questSeed ?? 2026);
+  const [carryoverStores, setCarryoverStores] = useState<CarryoverStores>(() => ({
+    ...INITIAL_CARRYOVER_STORES,
+    ...(initialSave?.carryoverStores ?? {}),
+  }));
+  const [completedQuestIds, setCompletedQuestIds] = useState<string[]>(
+    initialSave?.completedQuestIds ?? []
+  );
+  const [completedChapterReignsIds, setCompletedChapterReignsIds] = useState<string[]>(
+    initialSave?.completedChapterReignsIds ?? []
+  );
+  const [wrongFixPenalties, setWrongFixPenalties] = useState<WrongFixCarryoverPenalty[]>(
+    initialSave?.wrongFixPenalties ?? []
+  );
+  const [modelMastery, setModelMastery] = useState<Record<TrackedModelId, ModelUsageTier>>(
+    () => ({
+      ...INITIAL_MODEL_MASTERY,
+      ...(initialSave?.modelMastery ?? {}),
+    })
+  );
+  const [questLog, setQuestLog] = useState<QuestChoiceLogEntry[]>(
+    initialSave?.questLog ?? []
+  );
+  const [settlement, setSettlement] = useState<SettlementSupplyState>(() => ({
+    ...INITIAL_SETTLEMENT_STATE,
+    ...(initialSave?.settlement ?? {}),
+  }));
+  const [resolvedTerritoryRequests, setResolvedTerritoryRequests] = useState<
+    Record<string, string>
+  >(initialSave?.resolvedTerritoryRequests ?? {});
 
   // Base Camp Training Drills & Story State
   const [completedDrillIds, setCompletedDrillIds] = useState<string[]>(
@@ -298,7 +378,9 @@ export default function App() {
 
   // Forecast, Story Beats & Debrief State
   const [activeStoryBeat, setActiveStoryBeat] = useState<BattleStoryBeat | null>(null);
+  const [activeObjectiveShift, setActiveObjectiveShift] = useState<ObjectiveShiftSpec | null>(null);
   const triggeredStoryBeatIdsRef = useRef<Set<string>>(new Set());
+  const triggeredObjectiveShiftIdsRef = useRef<Set<string>>(new Set());
   const [forecastModalOpen, setForecastModalOpen] = useState<boolean>(false);
   const [forecasts, setForecasts] = useState<TurnForecast[]>([]);
   const [debriefVictory, setDebriefVictory] = useState<boolean>(false);
@@ -336,6 +418,19 @@ export default function App() {
       drillBestGrades,
       claimedDrillBonusIds,
       visitedEncounterIds,
+      pillars,
+      storyFlags,
+      decreeLog,
+      currentChapter,
+      questSeed,
+      carryoverStores,
+      completedQuestIds,
+      completedChapterReignsIds,
+      wrongFixPenalties,
+      modelMastery,
+      questLog,
+      settlement,
+      resolvedTerritoryRequests,
       trialTelemetry,
     });
     setLastSavedAt(now);
@@ -364,6 +459,19 @@ export default function App() {
     drillBestGrades,
     claimedDrillBonusIds,
     visitedEncounterIds,
+    pillars,
+    storyFlags,
+    decreeLog,
+    currentChapter,
+    questSeed,
+    carryoverStores,
+    completedQuestIds,
+    completedChapterReignsIds,
+    wrongFixPenalties,
+    modelMastery,
+    questLog,
+    settlement,
+    resolvedTerritoryRequests,
     trialTelemetry,
   ]);
 
@@ -563,6 +671,10 @@ export default function App() {
       clearScheduledTimers();
       let freshTiles = buildGridFromMission(mission);
       let playerUnits = buildActiveSquad(mission, mode);
+      if (mission.escortConvoySpawn) {
+        const convoy = createConvoyUnit(mission.escortConvoySpawn.x, mission.escortConvoySpawn.y);
+        playerUnits = [...playerUnits, convoy];
+      }
       const isAssault = mission.operationType === 'ASSAULT';
       const doctrine = isAssault ? appliedPrebase?.strikeDoctrine : undefined;
 
@@ -597,7 +709,10 @@ export default function App() {
           })
         );
         playerUnits = playerUnits.map((u) => {
-          const override = appliedPrebase.playerPositions[u.id];
+          const override =
+            appliedPrebase.playerPositions[u.id] ??
+            (u.companionId ? appliedPrebase.playerPositions[u.companionId] : undefined) ??
+            (u.isConvoy ? appliedPrebase.playerPositions['convoy'] : undefined);
           return override ? { ...u, x: override.x, y: override.y } : u;
         });
       }
@@ -658,6 +773,8 @@ export default function App() {
       );
 
       triggeredStoryBeatIdsRef.current = new Set();
+      triggeredObjectiveShiftIdsRef.current = new Set();
+      setActiveObjectiveShift(null);
       const turn1Beat =
         mission.storyBeats?.find((b) => b.trigger === 'TURN_1') ?? null;
       if (turn1Beat) {
@@ -748,7 +865,13 @@ export default function App() {
 
       const freshTiles = buildGridFromMission(mission);
       telegraphMutatorHazards(freshTiles, mission.mutatorId, 1, front.seed);
-      const playerUnits = buildActiveSquad(mission, 'CAMPAIGN');
+      let playerUnits = buildActiveSquad(mission, 'CAMPAIGN');
+      if (mission.escortConvoySpawn) {
+        playerUnits = [
+          ...playerUnits,
+          createConvoyUnit(mission.escortConvoySpawn.x, mission.escortConvoySpawn.y),
+        ];
+      }
       const territoryGarrison = frontTerritory?.garrison ?? 2;
       const bonusFp =
         (territoryGarrison >= 4 ? 1 : 0) +
@@ -757,9 +880,13 @@ export default function App() {
       const posMap: Record<string, GridCoord> = {};
       playerUnits.forEach((u) => {
         posMap[u.id] = { x: u.x, y: u.y };
+        if (u.companionId) posMap[u.companionId] = { x: u.x, y: u.y };
+        if (u.isConvoy) posMap['convoy'] = { x: u.x, y: u.y };
       });
 
       setActiveStoryBeat(null);
+      setActiveObjectiveShift(null);
+      triggeredObjectiveShiftIdsRef.current = new Set();
       setActiveMission(mission);
       setActiveSeed(front.seed);
       setTiles(freshTiles);
@@ -844,13 +971,19 @@ export default function App() {
             u.id === prebaseSelectedUnitId ? { ...u, x, y } : u
           );
           setUnits(updatedUnits);
-          setPrebasePlan((prev) => ({
-            ...prev,
-            playerPositions: {
+          setPrebasePlan((prev) => {
+            const movedUnit = updatedUnits.find((u) => u.id === prebaseSelectedUnitId);
+            const nextMap: Record<string, GridCoord> = {
               ...prev.playerPositions,
               [prebaseSelectedUnitId]: { x, y },
-            },
-          }));
+            };
+            if (movedUnit?.companionId) nextMap[movedUnit.companionId] = { x, y };
+            if (movedUnit?.isConvoy) nextMap['convoy'] = { x, y };
+            return {
+              ...prev,
+              playerPositions: nextMap,
+            };
+          });
           pushBanterCues(
             [
               {
@@ -1125,8 +1258,19 @@ export default function App() {
       chosen.push(pool.splice(idx, 1)[0]);
     }
 
-    const offensivePool: OperationType[] = ['ASSAULT', 'CAPTURE_FLAG', 'ZONE_CONTROL', 'BATTLE_ROYALE'];
-    const defensivePool: OperationType[] = ['DEFENSE', 'ZONE_CONTROL', 'DEFENSE'];
+    const offensivePool: OperationType[] = [
+      'ASSAULT',
+      'CAPTURE_FLAG',
+      'ZONE_CONTROL',
+      'ESCORT_CONVOY',
+      'BATTLE_ROYALE',
+    ];
+    const defensivePool: OperationType[] = [
+      'DEFENSE',
+      'ESCORT_CONVOY',
+      'ZONE_CONTROL',
+      'DEFENSE',
+    ];
 
     const fronts: CouncilFront[] = chosen.map((t, i) => {
       const netClanMod = getNetClanThreatModifier(t.clanId);
@@ -1164,6 +1308,7 @@ export default function App() {
         CAPTURE_FLAG: 'Sunpetal Vault (Capture the Flag)',
         ZONE_CONTROL: 'Tri-Sector Relay (Zones A·B·C)',
         BATTLE_ROYALE: 'Crucible Ring (Storm Arena)',
+        ESCORT_CONVOY: 'Supply Escort (Convoy Corridor)',
       };
 
       const hookByOp: Record<OperationType, string> = {
@@ -1175,7 +1320,14 @@ export default function App() {
         CAPTURE_FLAG: `Heist contract: ${CLAN_PROFILES[t.clanId].name} hid stolen Sunpetal reserves in ${t.name}. Steal the Core and extract for +2 bonus Sunpetals!`,
         ZONE_CONTROL: `Relay clash: contest Control Zones A, B, and C across ${t.name} to sever ${CLAN_PROFILES[t.clanId].name} logistics.`,
         BATTLE_ROYALE: `Storm Crucible: an Abyssal Rift closes around ${t.name}. Outlast ${CLAN_PROFILES[t.clanId].name} rivals inside the shrinking safe ring.`,
+        ESCORT_CONVOY: `Escort contract: shepherd an armored Supply Convoy across ${t.name} to East Extract (Col H) for +2 bonus Sunpetals!`,
       };
+
+      const frontSeed = 1000 + season * 97 + i * 31;
+      const hasObjectiveShift =
+        opType === 'ESCORT_CONVOY' ||
+        (opType === 'DEFENSE' && frontSeed % 2 === 0) ||
+        (opType === 'ASSAULT' && frontSeed % 2 === 1);
 
       return {
         territoryId: t.id,
@@ -1189,20 +1341,23 @@ export default function App() {
             ? 'tri-sector-relay'
             : opType === 'BATTLE_ROYALE'
             ? 'crucible-ring'
+            : opType === 'ESCORT_CONVOY'
+            ? 'supply-convoy'
             : t.terrainTemplateId,
         terrainLabel: labelByOp[opType],
         operationType: opType,
         mutatorId: resolveTerritoryMutatorId(t),
         sunpetalYield:
-          opType === 'CAPTURE_FLAG'
+          opType === 'CAPTURE_FLAG' || opType === 'ESCORT_CONVOY'
             ? t.sunpetalYield + 3
             : isOffense
             ? t.sunpetalYield + 2
             : t.sunpetalYield,
         shardYield: isOffense ? t.shardYield + 1 : t.shardYield,
         threat: Math.max(1, t.threat + netClanMod),
-        seed: 1000 + season * 97 + i * 31,
+        seed: frontSeed,
         storyHook: hookByOp[opType],
+        hasObjectiveShift,
       };
     });
 
@@ -1221,6 +1376,21 @@ export default function App() {
       const alivePlayers = nextUnits.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
       const aliveEnemies = nextUnits.filter((u) => u.faction === 'ENEMY' && u.hp > 0);
       const opType = activeMission.operationType ?? 'DEFENSE';
+      const convoyState = getConvoyStatus(nextUnits, nextTiles);
+      const flagState = getFlagStatus(nextUnits, nextTiles);
+
+      if (opType === 'ESCORT_CONVOY') {
+        if (!convoyState.convoy) {
+          return 'DEFEAT';
+        }
+        if (convoyState.extracted) {
+          return 'VICTORY';
+        }
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns) {
+          return 'DEFEAT';
+        }
+        return null;
+      }
 
       if (alivePlayers.length === 0) {
         return 'DEFEAT';
@@ -1231,6 +1401,9 @@ export default function App() {
       );
 
       if (opType === 'ASSAULT') {
+        if (flagState.extracted) {
+          return 'VICTORY';
+        }
         const beacons = countActiveBeacons(nextTiles);
         if (beacons.total > 0 && beacons.alive === 0) {
           return 'VICTORY';
@@ -1245,14 +1418,13 @@ export default function App() {
       }
 
       if (opType === 'CAPTURE_FLAG') {
-        const flag = getFlagStatus(nextUnits, nextTiles);
-        if (flag.extracted) {
+        if (flagState.extracted) {
           return 'VICTORY';
         }
-        if (aliveEnemies.length === 0 && !pendingReinforcements && flag.carrier) {
+        if (aliveEnemies.length === 0 && !pendingReinforcements && flagState.carrier) {
           return 'VICTORY';
         }
-        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns && !flag.extracted) {
+        if (afterEnemyTurn && currentTurn >= activeMission.totalTurns && !flagState.extracted) {
           return 'DEFEAT';
         }
         return null;
@@ -1280,6 +1452,10 @@ export default function App() {
           return 'DEFEAT';
         }
         return null;
+      }
+
+      if (convoyState.extracted) {
+        return 'VICTORY';
       }
 
       let shrinesAlive = 0;
@@ -2247,6 +2423,8 @@ export default function App() {
             ? totalBeaconHp(workingTiles)
             : opType === 'ZONE_CONTROL'
             ? countControlledZones(workingTiles).player
+            : opType === 'ESCORT_CONVOY'
+            ? getConvoyStatus(workingUnits, workingTiles).hp
             : opType === 'CAPTURE_FLAG' || opType === 'BATTLE_ROYALE'
             ? workingUnits
                 .filter((u) => u.faction === 'PLAYER' && u.hp > 0)
@@ -2424,6 +2602,170 @@ export default function App() {
           }
         }
 
+        // Mid-Battle Objective Shift Resolution at start of triggerTurn
+        let shiftBonusEp = 0;
+        const shiftSpec = activeMission.objectiveShift;
+        if (
+          shiftSpec &&
+          nextTurn === shiftSpec.triggerTurn &&
+          !triggeredObjectiveShiftIdsRef.current.has(shiftSpec.id)
+        ) {
+          triggeredObjectiveShiftIdsRef.current.add(shiftSpec.id);
+          setActiveObjectiveShift(shiftSpec);
+          const shiftEvents: CombatEvent[] = [
+            {
+              id: makeId('evt'),
+              turn: nextTurn,
+              text: `${shiftSpec.title}: ${shiftSpec.announcement}`,
+              tone: 'objective',
+            },
+          ];
+          const shiftPopups: FloatingPopup[] = [];
+
+          if (shiftSpec.openExtractCoords) {
+            for (const ec of shiftSpec.openExtractCoords) {
+              const t = workingTiles[ec.y]?.[ec.x];
+              if (t && t.terrain !== 'SHRINE' && t.terrain !== 'BEACON') {
+                workingTiles[ec.y][ec.x] = {
+                  ...t,
+                  terrain: 'EXTRACT_ZONE',
+                };
+                shiftPopups.push({
+                  id: makeId('pop'),
+                  x: ec.x,
+                  y: ec.y,
+                  text: 'Extract Open!',
+                  tone: 'shield',
+                });
+              }
+            }
+          }
+
+          if (shiftSpec.dropFlagAt) {
+            const fc = shiftSpec.dropFlagAt;
+            let dropX = fc.x;
+            let dropY = fc.y;
+            const candidateTile = workingTiles[dropY]?.[dropX];
+            if (!candidateTile || !isWalkableTerrain(candidateTile.terrain)) {
+              dropX = Math.max(0, Math.min(GRID_COLS - 1, dropX));
+              dropY = Math.max(0, Math.min(GRID_ROWS - 1, dropY));
+            }
+            workingTiles[dropY][dropX] = {
+              ...workingTiles[dropY][dropX],
+              terrain: 'FLAG_PEDESTAL',
+              hasFlag: true,
+            };
+            shiftPopups.push({
+              id: makeId('pop'),
+              x: dropX,
+              y: dropY,
+              text: 'Vault Core!',
+              tone: 'push',
+            });
+          }
+
+          if (shiftSpec.spawnConvoyAt) {
+            let cx = shiftSpec.spawnConvoyAt.x;
+            let cy = shiftSpec.spawnConvoyAt.y;
+            if (
+              getUnitAt(workingUnits, cx, cy) ||
+              !isWalkableTerrain(workingTiles[cy]?.[cx]?.terrain ?? 'MONOLITH')
+            ) {
+              outerConvoy: for (let r = 1; r <= 3; r++) {
+                for (let dy = -r; dy <= r; dy++) {
+                  for (let dx = -r; dx <= r; dx++) {
+                    const nx = shiftSpec.spawnConvoyAt.x + dx;
+                    const ny = shiftSpec.spawnConvoyAt.y + dy;
+                    if (
+                      nx >= 0 &&
+                      nx < GRID_COLS &&
+                      ny >= 0 &&
+                      ny < GRID_ROWS &&
+                      isWalkableTerrain(workingTiles[ny][nx].terrain) &&
+                      !getUnitAt(workingUnits, nx, ny)
+                    ) {
+                      cx = nx;
+                      cy = ny;
+                      break outerConvoy;
+                    }
+                  }
+                }
+              }
+            }
+            const salvageConvoy = createConvoyUnit(cx, cy, 'Salvage Convoy');
+            workingUnits.push(salvageConvoy);
+            shiftPopups.push({
+              id: makeId('pop'),
+              x: cx,
+              y: cy,
+              text: 'Convoy Arrived!',
+              tone: 'heal',
+            });
+          }
+
+          if (shiftSpec.extraSpawns) {
+            for (const sp of shiftSpec.extraSpawns) {
+              let sx = sp.x;
+              let sy = sp.y;
+              if (
+                getUnitAt(workingUnits, sx, sy) ||
+                !isWalkableTerrain(workingTiles[sy]?.[sx]?.terrain ?? 'MONOLITH')
+              ) {
+                outerShiftSpawn: for (let r = 1; r <= 3; r++) {
+                  for (let dy = -r; dy <= r; dy++) {
+                    for (let dx = -r; dx <= r; dx++) {
+                      const nx = sp.x + dx;
+                      const ny = sp.y + dy;
+                      if (
+                        nx >= 0 &&
+                        nx < GRID_COLS &&
+                        ny >= 0 &&
+                        ny < GRID_ROWS &&
+                        isWalkableTerrain(workingTiles[ny][nx].terrain) &&
+                        !getUnitAt(workingUnits, nx, ny)
+                      ) {
+                        sx = nx;
+                        sy = ny;
+                        break outerShiftSpawn;
+                      }
+                    }
+                  }
+                }
+              }
+              const extraFoe = createEnemyUnit(sp.unitClass, sx, sy, difficulty, {
+                isWild: sp.isWild,
+                isPrize: sp.isPrize,
+                clanId: sp.clanId ?? activeMission.clanId,
+              });
+              workingUnits.push(extraFoe);
+              shiftPopups.push({
+                id: makeId('pop'),
+                x: sx,
+                y: sy,
+                text: 'Ambush!',
+                tone: 'damage',
+              });
+            }
+          }
+
+          if (shiftSpec.kind === 'ZONE_SURGE_ESCALATION') {
+            shiftBonusEp += 1;
+          }
+
+          setActiveStoryBeat({
+            id: shiftSpec.id,
+            trigger: 'OBJECTIVE_SHIFT',
+            speakerName: `${shiftSpec.speakerName}`,
+            roleLabel: `${shiftSpec.roleLabel} · ${shiftSpec.title}`,
+            portraitType: shiftSpec.portraitType,
+            line: shiftSpec.announcement,
+          });
+          setCombatLog((prev) => [...shiftEvents, ...prev]);
+          if (shiftPopups.length > 0) pushPopups(shiftPopups);
+          soundEngine.playCollision();
+          triggerCombatJuice({ shake: true });
+        }
+
         const trapPopups: FloatingPopup[] = [...mutatorRes.popups];
         const trapEvents: CombatEvent[] = [];
         const trapBanterCues: BanterCue[] = [...mutatorRes.banterCues];
@@ -2486,7 +2828,7 @@ export default function App() {
 
         const groveHeal = activeMission.mutatorId === 'BLOOM_SPORE_SURGE' ? 2 : 1;
         const conduitEp = activeMission.mutatorId === 'OVERCHARGED_CONDUITS' ? 2 : 1;
-        let bonusEp = 1 + wagerEpDelta + mutatorRes.bonusEp;
+        let bonusEp = 1 + wagerEpDelta + mutatorRes.bonusEp + shiftBonusEp;
         const turnStartPopups: FloatingPopup[] = [...trapPopups];
 
         workingUnits = workingUnits.map((u) => {
@@ -2797,10 +3139,13 @@ export default function App() {
       held: boolean;
     }> = [];
 
-    let gainedSun =
-      selectedFront?.operationType === 'CAPTURE_FLAG' && debriefVictory ? 2 : 0;
-    let gainedSha =
-      selectedFront?.operationType === 'CAPTURE_FLAG' && debriefVictory ? 1 : 0;
+    const escortBonusEarned =
+      debriefVictory &&
+      (selectedFront?.operationType === 'CAPTURE_FLAG' ||
+        selectedFront?.operationType === 'ESCORT_CONVOY' ||
+        getConvoyStatus(units, tiles).extracted);
+    let gainedSun = escortBonusEarned ? 2 : 0;
+    let gainedSha = escortBonusEarned ? 1 : 0;
     let bossRewardNote: string | undefined;
     const bossIdWon =
       debriefVictory && selectedFront?.isBossFront ? selectedFront.bossId : undefined;
@@ -2842,6 +3187,66 @@ export default function App() {
       bossRewardNote = BOSS_ENCOUNTER_CONFIGS.HOLLOW_ARBITER.rewardSummary;
     }
 
+    const pillarNotes: string[] = [];
+    const bloomVal = pillars.bloom ?? 50;
+    const folkVal = pillars.folk ?? 50;
+    const vanguardVal = pillars.vanguard ?? 50;
+    const storesVal = pillars.stores ?? 50;
+
+    if (bloomVal >= 35 && bloomVal <= 75) {
+      gainedSun += 1;
+      pillarNotes.push('Bloom Harmony (35–75): +1 bonus Sunpetal from healthy root resonance.');
+    } else if (bloomVal <= 15) {
+      gainedSun = Math.max(0, gainedSun - 1);
+      pillarNotes.push('Withered Bloom (≤15): -1 Sunpetal lost to soil blight.');
+    }
+
+    if (storesVal >= 35 && storesVal <= 75) {
+      gainedSha += 1;
+      pillarNotes.push('Balanced Stores (35–75): +1 bonus Recon Shard from keep trade.');
+    } else if (storesVal < 25) {
+      gainedSun = Math.max(0, gainedSun - 2);
+      pillarNotes.push('Lean Stores (<25): -2 Sunpetals spent on emergency keep rations.');
+    }
+
+    if (kennel.length > 4) {
+      const upkeep = 1;
+      gainedSun = Math.max(0, gainedSun - upkeep);
+      pillarNotes.push(`Expanded Kennel Upkeep (${kennel.length} constructs): -1 Sunpetal.`);
+    }
+
+    const garrisonBonusFromVanguard =
+      vanguardVal >= 60 ? 1 : vanguardVal < 25 ? -1 : 0;
+    if (garrisonBonusFromVanguard > 0) {
+      pillarNotes.push('Vanguard Discipline (60+): +1 effective Garrison on unchosen borders.');
+    } else if (garrisonBonusFromVanguard < 0) {
+      pillarNotes.push('Stretched Watch (<25 Vanguard): -1 effective Garrison on unchosen borders.');
+    }
+
+    if (folkVal >= 60) {
+      setGrudge((prev) => {
+        const next = { ...prev };
+        (['CINDER_PACK', 'PRISM_AERIE', 'STONEHIDE_BASTION', 'HOLLOW_COURT'] as ClanId[]).forEach(
+          (cid) => {
+            next[cid] = Math.max(0, (next[cid] ?? 0) - 5);
+          }
+        );
+        return next;
+      });
+      pillarNotes.push('High Folk Morale (60+): -5 Grudge across rival Basin clans.');
+    } else if (folkVal < 25) {
+      setGrudge((prev) => {
+        const next = { ...prev };
+        (['CINDER_PACK', 'PRISM_AERIE', 'STONEHIDE_BASTION', 'HOLLOW_COURT'] as ClanId[]).forEach(
+          (cid) => {
+            next[cid] = Math.min(100, (next[cid] ?? 0) + 5);
+          }
+        );
+        return next;
+      });
+      pillarNotes.push('Low Folk Morale (<25): Rumors stir +5 Grudge across rival clans.');
+    }
+
     setTerritories((prev) =>
       prev.map((t) => {
         let updated = t;
@@ -2851,17 +3256,18 @@ export default function App() {
         if (updated.status === 'OWNED') {
           gainedSun += updated.sunpetalYield;
           gainedSha += updated.shardYield;
+          const effGarrison = Math.max(0, updated.garrison + garrisonBonusFromVanguard);
           if (
             selectedFront &&
             updated.id !== selectedFront.territoryId &&
-            updated.threat > updated.garrison
+            updated.threat > effGarrison
           ) {
             const netMod = getNetClanThreatModifier(updated.clanId);
             const effThreat = Math.max(1, updated.threat + netMod);
-            const held = updated.garrison >= effThreat;
+            const held = effGarrison >= effThreat;
             resolutions.push({
               territoryName: updated.name,
-              garrison: updated.garrison,
+              garrison: effGarrison,
               threat: effThreat,
               held,
             });
@@ -2872,17 +3278,18 @@ export default function App() {
       })
     );
 
-    setSunpetals((s) => s + gainedSun);
-    setShards((s) => s + gainedSha);
+    setSunpetals((s) => Math.max(0, s + gainedSun));
+    setShards((s) => Math.max(0, s + gainedSha));
     setLastSpoilsReport({
       gainedSunpetals: gainedSun,
       gainedShards: gainedSha,
       bossRewardNote,
+      pillarNotes,
       territoryResolutions: resolutions,
     });
     setCampaignSubView('SPOILS');
     setScreenState('CAMPAIGN_MAP');
-  }, [selectedFront, getNetClanThreatModifier, debriefVictory, kennel]);
+  }, [selectedFront, getNetClanThreatModifier, debriefVictory, kennel, pillars]);
 
   // --- Kennel Handlers ---
   const handleToggleDeploy = (companionId: string) => {
@@ -3120,6 +3527,664 @@ export default function App() {
     }
   };
 
+  const activePillarCrisis = useMemo(
+    () => findActivePillarCrisis(pillars),
+    [pillars]
+  );
+
+  const handleSpendShardAudit = useCallback(() => {
+    setShards((s) => (s >= 1 ? s - 1 : s));
+    soundEngine.playSelect();
+  }, []);
+
+  const handleCommitDiagnosis = useCallback(
+    (payload: {
+      quest: DiagnosisQuestSpec;
+      trueCause: FixOptionSpec['cause'];
+      chosenFix: FixOptionSpec;
+      chosenMode: ProblemMode;
+      inspectedCount: number;
+      correctOutcomeText: string;
+      wrongOutcomeText: string;
+    }) => {
+      const {
+        quest,
+        trueCause,
+        chosenFix,
+        chosenMode,
+        inspectedCount,
+        correctOutcomeText,
+        wrongOutcomeText,
+      } = payload;
+
+      const matchedCause = chosenFix.cause === trueCause;
+      const matchedMode = chosenMode === quest.mode;
+      const isVeyraShortcut =
+        quest.id === 'q-c2-side-veyra' && chosenFix.id === 'fix-c2v-shortcut';
+
+      setCompletedQuestIds((prev) =>
+        prev.includes(quest.id) ? prev : [...prev, quest.id]
+      );
+
+      // Update tracked behavioral mental models (UNSEEN -> SEEN -> USED -> USED_UNDER_PRESSURE)
+      const tierRank: Record<ModelUsageTier, number> = {
+        UNSEEN: 0,
+        SEEN: 1,
+        USED: 2,
+        USED_UNDER_PRESSURE: 3,
+      };
+      const isUnderPressure =
+        Object.values(pillars).some((v) => v <= 30 || v >= 70) ||
+        quest.chapter >= 3 ||
+        wrongFixPenalties.length > 0;
+      const upgradeTier = (
+        current: ModelUsageTier,
+        candidate: ModelUsageTier
+      ): ModelUsageTier =>
+        tierRank[candidate] > tierRank[current] ? candidate : current;
+
+      setModelMastery((prev) => {
+        const next = { ...prev };
+        const primaryTarget: ModelUsageTier =
+          matchedCause && inspectedCount >= 2 && (quest.modeHintGiven || matchedMode)
+            ? isUnderPressure
+              ? 'USED_UNDER_PRESSURE'
+              : 'USED'
+            : 'SEEN';
+        next[quest.testedModel] = upgradeTier(next[quest.testedModel], primaryTarget);
+
+        // Cumulatively reinforce earlier models linked to this chapter quest
+        if (quest.reinforcedModels && quest.reinforcedModels.length > 0) {
+          for (const rModel of quest.reinforcedModels) {
+            next[rModel] = upgradeTier(next[rModel], primaryTarget);
+          }
+        }
+
+        if (inspectedCount >= 2) {
+          next.EVIDENCE_FIRST = upgradeTier(
+            next.EVIDENCE_FIRST,
+            isUnderPressure ? 'USED_UNDER_PRESSURE' : 'USED'
+          );
+        } else {
+          next.EVIDENCE_FIRST = upgradeTier(next.EVIDENCE_FIRST, 'SEEN');
+        }
+
+        if (!quest.modeHintGiven) {
+          next.MODE_CLASSIFICATION = upgradeTier(
+            next.MODE_CLASSIFICATION,
+            matchedMode ? (isUnderPressure ? 'USED_UNDER_PRESSURE' : 'USED') : 'SEEN'
+          );
+        } else if (matchedMode) {
+          next.MODE_CLASSIFICATION = upgradeTier(next.MODE_CLASSIFICATION, 'SEEN');
+        }
+        return next;
+      });
+
+      if (matchedCause) {
+        const r = quest.rewards;
+        if (r.sunpetalsDelta) {
+          setSunpetals((s) => Math.max(0, s + r.sunpetalsDelta!));
+        }
+        if (r.shardsDelta) {
+          setShards((s) => Math.max(0, s + r.shardsDelta!));
+        }
+        setCarryoverStores((prev) => ({
+          reserve: Math.max(0, prev.reserve + (r.reserveDelta ?? 0)),
+          contacts:
+            r.unlockContact && !prev.contacts.includes(r.unlockContact)
+              ? [...prev.contacts, r.unlockContact]
+              : prev.contacts,
+          intel: Math.max(0, prev.intel + (r.intelDelta ?? 0)),
+          standing: Math.max(0, prev.standing + (r.standingDelta ?? 0)),
+        }));
+        if (r.setDelayedFlag) {
+          setStoryFlags((prev) =>
+            prev.includes(r.setDelayedFlag!) ? prev : [...prev, r.setDelayedFlag!]
+          );
+        }
+        setPillars((prev) => ({
+          ...prev,
+          stores: Math.min(100, (prev.stores ?? 50) + 4),
+          folk: Math.min(100, (prev.folk ?? 50) + 2),
+        }));
+      } else if (isVeyraShortcut) {
+        // Tempting Chapter 2 shortcut: immediate Reserve & Sunpetals, triggers Chapter 4 Delayed Card
+        setSunpetals((s) => s + 3);
+        setCarryoverStores((prev) => ({
+          ...prev,
+          reserve: prev.reserve + 2,
+        }));
+        setStoryFlags((prev) =>
+          prev.includes('ch2_veyra_slag_shortcut')
+            ? prev
+            : [...prev, 'ch2_veyra_slag_shortcut']
+        );
+      } else {
+        // Misdiagnosis costs cash/Sunpetals and follows into the next chapter
+        setSunpetals((s) => Math.max(0, s - 2));
+        setCarryoverStores((prev) => ({
+          ...prev,
+          reserve: Math.max(0, prev.reserve - 1),
+        }));
+        setPillars((prev) => ({
+          ...prev,
+          stores: Math.max(0, (prev.stores ?? 50) - 4),
+        }));
+        setWrongFixPenalties((prev) => [
+          ...prev,
+          {
+            id: makeId('penalty'),
+            fromChapter: quest.chapter,
+            questTitle: quest.title,
+            wrongCause: chosenFix.cause,
+            trueCause,
+            penaltySummary: `${quest.title}: treated ${chosenFix.cause} instead of ${trueCause}.`,
+            sunpetalDrain: 1,
+          },
+        ]);
+      }
+
+      setQuestLog((prev) => [
+        ...prev,
+        {
+          id: makeId('qlog'),
+          chapter: quest.chapter,
+          questTitle: quest.title,
+          advisorName: quest.advisorName,
+          actionSummary: `${chosenFix.label} (${chosenMode})`,
+          consequenceText: matchedCause ? correctOutcomeText : wrongOutcomeText,
+          tone: matchedCause ? 'success' : 'warning',
+        },
+      ]);
+
+      if (matchedCause) {
+        soundEngine.playVictory();
+      } else {
+        soundEngine.playSelect();
+      }
+    },
+    [pillars, wrongFixPenalties.length]
+  );
+
+  const handleResolveChapterReigns = useCallback(
+    (
+      choice: DilemmaChoiceSpec,
+      meta: {
+        id: string;
+        title: string;
+        characterName: string;
+        isCrisis: boolean;
+        chapter: number;
+      }
+    ) => {
+      const e = choice.effects;
+      setPillars((prev) => {
+        const next = { ...prev };
+        for (const pid of PILLAR_ORDER) {
+          const delta = e.pillars[pid] ?? 0;
+          next[pid] = Math.max(0, Math.min(100, (next[pid] ?? 50) + delta));
+        }
+        return next;
+      });
+
+      if (e.sunpetalsDelta) {
+        setSunpetals((s) => Math.max(0, s + e.sunpetalsDelta!));
+      }
+      if (e.shardsDelta) {
+        setShards((s) => Math.max(0, s + e.shardsDelta!));
+      }
+      if (e.grudgeDelta) {
+        const { clanId, amount } = e.grudgeDelta;
+        setGrudge((prev) => ({
+          ...prev,
+          [clanId]: Math.max(0, Math.min(100, (prev[clanId] ?? 0) + amount)),
+        }));
+      }
+      if (e.favorDelta) {
+        const { clanId, amount } = e.favorDelta;
+        setClanFavor((prev) => ({
+          ...prev,
+          [clanId]: Math.max(0, Math.min(100, (prev[clanId] ?? 0) + amount)),
+        }));
+      }
+      if (e.garrisonDelta) {
+        const gd = e.garrisonDelta;
+        setTerritories((prev) => {
+          const candidates = prev.filter((t) => t.status === 'OWNED');
+          const target =
+            gd > 0
+              ? candidates.sort((a, b) => b.threat - b.garrison - (a.threat - a.garrison))[0]
+              : candidates.sort((a, b) => b.garrison - a.garrison)[0];
+          if (!target) return prev;
+          return prev.map((t) =>
+            t.id === target.id
+              ? { ...t, garrison: Math.max(0, t.garrison + gd) }
+              : t
+          );
+        });
+      }
+      if (e.threatDelta) {
+        const td = e.threatDelta;
+        const curAct = season <= 4 ? 1 : season <= 8 ? 2 : 3;
+        setTerritories((prev) => {
+          const pool = prev.filter((t) => t.act === curAct && t.status !== 'LOST');
+          const target =
+            td < 0
+              ? pool.sort((a, b) => b.threat - a.threat)[0]
+              : pool.sort((a, b) => a.threat - b.threat)[0];
+          if (!target) return prev;
+          return prev.map((t) =>
+            t.id === target.id
+              ? { ...t, threat: Math.max(1, Math.min(8, t.threat + td)) }
+              : t
+          );
+        });
+      }
+      if (e.setFlag || e.clearFlag) {
+        setStoryFlags((prev) => {
+          let next = prev;
+          if (e.clearFlag) next = next.filter((f) => f !== e.clearFlag);
+          if (e.setFlag && !next.includes(e.setFlag)) next = [...next, e.setFlag];
+          return next;
+        });
+      }
+
+      setDecreeLog((prev) => [
+        ...prev,
+        {
+          id: makeId('decree'),
+          season,
+          cardId: meta.id,
+          arcTitle: meta.title,
+          characterName: meta.characterName,
+          choiceLabel: choice.label,
+          outcomeText: choice.outcomeText,
+          isCrisis: meta.isCrisis,
+        },
+      ]);
+
+      setQuestLog((prev) => [
+        ...prev,
+        {
+          id: makeId('qlog'),
+          chapter: meta.chapter,
+          questTitle: meta.title,
+          advisorName: meta.characterName,
+          actionSummary: choice.label,
+          consequenceText: choice.outcomeText,
+          tone: 'neutral',
+        },
+      ]);
+
+      if (!meta.isCrisis) {
+        setCompletedChapterReignsIds((prev) =>
+          prev.includes(meta.id) ? prev : [...prev, meta.id]
+        );
+      }
+
+      soundEngine.playSelect();
+    },
+    [season]
+  );
+
+  const handleAdvanceChapter = useCallback(() => {
+    if (currentChapter >= 5) return;
+    const nextChapter = (currentChapter + 1) as 1 | 2 | 3 | 4 | 5;
+
+    // Apply carryover effects at chapter opening (never soft-locking)
+    const activePenalties = wrongFixPenalties.filter(
+      (p) => p.fromChapter === currentChapter
+    );
+    const penaltyDrain = Math.min(
+      2,
+      activePenalties.reduce((acc, p) => acc + p.sunpetalDrain, 0)
+    );
+    const reserveStipend = carryoverStores.reserve >= 6 ? 1 : 0;
+    const netSunDelta = reserveStipend - penaltyDrain;
+
+    if (netSunDelta !== 0) {
+      setSunpetals((s) => Math.max(0, s + netSunDelta));
+    }
+
+    if (carryoverStores.standing >= 3) {
+      setGrudge((prev) => {
+        const next = { ...prev };
+        (['CINDER_PACK', 'PRISM_AERIE', 'STONEHIDE_BASTION', 'HOLLOW_COURT'] as ClanId[]).forEach(
+          (cid) => {
+            next[cid] = Math.max(0, (next[cid] ?? 0) - 5);
+          }
+        );
+        return next;
+      });
+    }
+
+    const carrySummaryParts: string[] = [];
+    if (reserveStipend > 0) carrySummaryParts.push('+1 Sunpetal from healthy Reserve');
+    if (carryoverStores.intel >= 2) {
+      carrySummaryParts.push(
+        `${Math.min(2, Math.floor(carryoverStores.intel / 2))} extra free ledger inspection(s)`
+      );
+    }
+    if (carryoverStores.contacts.length > 0) {
+      carrySummaryParts.push(`${carryoverStores.contacts.length} contact(s) answering calls`);
+    }
+    if (carryoverStores.standing >= 3) {
+      carrySummaryParts.push('Standing -5 rival Grudge');
+    }
+    if (penaltyDrain > 0) {
+      carrySummaryParts.push(`-${penaltyDrain} Sunpetal(s) fixing lingering Chapter ${currentChapter} errors`);
+    }
+
+    setQuestLog((prev) => [
+      ...prev,
+      {
+        id: makeId('qlog'),
+        chapter: nextChapter,
+        questTitle: `Chapter ${nextChapter} Opening Carryover`,
+        advisorName: 'Quartermaster Ledger',
+        actionSummary: `Reserve ${carryoverStores.reserve} · Intel ${carryoverStores.intel} · Standing ${carryoverStores.standing}`,
+        consequenceText:
+          carrySummaryParts.length > 0
+            ? carrySummaryParts.join('; ') + '.'
+            : 'Chapter opens on baseline keep stores with no lingering penalties.',
+        tone: penaltyDrain > 0 ? 'warning' : 'success',
+      },
+    ]);
+
+    setCurrentChapter(nextChapter);
+    soundEngine.playVictory();
+  }, [currentChapter, carryoverStores, wrongFixPenalties]);
+
+  const handleExecuteCommand = useCallback(
+    (cmd: Chapter1CommandOptionSpec) => {
+      if (settlement.completedCommandIds.includes(cmd.id)) return;
+      const freeHands = Math.max(
+        0,
+        settlement.totalHands - settlement.assignedHands - settlement.injuredHands
+      );
+      if (cmd.handsCost > freeHands) return;
+      if (cmd.sunpetalsDelta < 0 && sunpetals < Math.abs(cmd.sunpetalsDelta)) return;
+      if (cmd.shardsDelta < 0 && shards < Math.abs(cmd.shardsDelta)) return;
+      if (cmd.grainDelta < 0 && settlement.grain < Math.abs(cmd.grainDelta)) return;
+      if (cmd.resonanceDelta < 0 && settlement.resonance < Math.abs(cmd.resonanceDelta)) return;
+      if (cmd.amberDelta < 0 && settlement.amberStock < Math.abs(cmd.amberDelta)) return;
+
+      if (cmd.sunpetalsDelta !== 0) {
+        setSunpetals((s) => Math.max(0, s + cmd.sunpetalsDelta));
+      }
+      if (cmd.shardsDelta !== 0) {
+        setShards((s) => Math.max(0, s + cmd.shardsDelta));
+      }
+
+      setSettlement((prev) => ({
+        ...prev,
+        grain: Math.max(0, prev.grain + cmd.grainDelta),
+        granaryLoss: Math.max(0, prev.granaryLoss + cmd.granaryLossDelta),
+        resonance: Math.max(0, prev.resonance + cmd.resonanceDelta),
+        conduitLoss: Math.max(0, prev.conduitLoss + cmd.conduitLossDelta),
+        amberStock: Math.max(0, prev.amberStock + cmd.amberDelta),
+        villagerHappiness: Math.max(
+          0,
+          Math.min(100, prev.villagerHappiness + cmd.happinessDelta)
+        ),
+        assignedHands: Math.min(prev.totalHands, prev.assignedHands + cmd.handsCost),
+        injuredHands: Math.max(0, prev.injuredHands - (cmd.healsInjuredHands ?? 0)),
+        completedCommandIds: [...prev.completedCommandIds, cmd.id],
+        chapter1LessonsUnlocked:
+          cmd.unlocksLesson &&
+          !prev.chapter1LessonsUnlocked.includes(cmd.unlocksLesson)
+            ? [...prev.chapter1LessonsUnlocked, cmd.unlocksLesson]
+            : prev.chapter1LessonsUnlocked,
+      }));
+
+      if (cmd.happinessDelta > 0 || cmd.granaryLossDelta < 0 || cmd.conduitLossDelta < 0) {
+        setPillars((prev) => ({
+          ...prev,
+          folk: Math.min(100, (prev.folk ?? 50) + (cmd.happinessDelta > 0 ? 2 : 0)),
+          stores: Math.min(
+            100,
+            (prev.stores ?? 50) +
+              (cmd.granaryLossDelta < 0 || cmd.conduitLossDelta < 0 ? 3 : 0)
+          ),
+        }));
+      }
+
+      if (cmd.garrisonBoost) {
+        setTerritories((prev) =>
+          prev.map((t) =>
+            t.id === 't-sunpetal-gate' ? { ...t, garrison: t.garrison + 1 } : t
+          )
+        );
+      }
+
+      if (cmd.healsInjuredHands) {
+        soundEngine.playHeal();
+      } else {
+        soundEngine.playSelect();
+      }
+    },
+    [settlement, sunpetals, shards]
+  );
+
+  const handleExecuteTrade = useCallback(
+    (partner: ClanTradePartnerSpec) => {
+      if (settlement.caravanContractsDone.includes(partner.id)) return;
+      if (settlement.amberStock < partner.amberCost) return;
+
+      if (partner.sunpetalsGain > 0) {
+        setSunpetals((s) => s + partner.sunpetalsGain);
+      }
+      if (partner.shardsGain > 0) {
+        setShards((s) => s + partner.shardsGain);
+      }
+      if (partner.favorGain > 0) {
+        setClanFavor((prev) => ({
+          ...prev,
+          [partner.clanId]: Math.min(100, (prev[partner.clanId] ?? 0) + partner.favorGain),
+        }));
+      }
+
+      setSettlement((prev) => ({
+        ...prev,
+        amberStock: Math.max(0, prev.amberStock - partner.amberCost),
+        grain: prev.grain + partner.grainGain,
+        resonance: prev.resonance + partner.resonanceGain,
+        granaryLoss:
+          partner.clanId === 'ROOTWRIGHT_GUILD'
+            ? Math.max(2, prev.granaryLoss - 4)
+            : prev.granaryLoss,
+        conduitLoss:
+          partner.clanId === 'SUNKEN_LANTERNS'
+            ? Math.max(1, prev.conduitLoss - 3)
+            : prev.conduitLoss,
+        villagerHappiness: Math.max(
+          0,
+          Math.min(100, prev.villagerHappiness + partner.happinessGain)
+        ),
+        caravanContractsDone: [...prev.caravanContractsDone, partner.id],
+      }));
+
+      setPillars((prev) => ({
+        ...prev,
+        folk: Math.min(100, (prev.folk ?? 50) + 2),
+        stores: Math.min(100, (prev.stores ?? 50) + 3),
+      }));
+
+      soundEngine.playVictory();
+    },
+    [settlement.caravanContractsDone, settlement.amberStock]
+  );
+
+  const handleExecuteMilestoneTrade = useCallback(
+    (offer: ClanMilestoneTradeOffer) => {
+      if (!offer.unlocked) return;
+      if (settlement.caravanContractsDone.includes(offer.id)) return;
+      if (settlement.amberStock < offer.amberCost) return;
+
+      if (offer.sunpetalsGain > 0) {
+        setSunpetals((s) => s + offer.sunpetalsGain);
+      }
+      if (offer.shardsGain > 0) {
+        setShards((s) => s + offer.shardsGain);
+      }
+      if (offer.favorGain > 0) {
+        setClanFavor((prev) => ({
+          ...prev,
+          [offer.clanId]: Math.min(100, (prev[offer.clanId] ?? 0) + offer.favorGain),
+        }));
+      }
+      if (offer.grudgeRelief > 0) {
+        setGrudge((prev) => ({
+          ...prev,
+          [offer.clanId]: Math.max(0, (prev[offer.clanId] ?? 0) - offer.grudgeRelief),
+        }));
+      }
+      if (offer.intelGain && offer.intelGain > 0) {
+        setCarryoverStores((prev) => ({
+          ...prev,
+          intel: prev.intel + offer.intelGain!,
+        }));
+      }
+      if (offer.garrisonGain > 0) {
+        setTerritories((prev) => {
+          const next = prev.map((t) => ({ ...t }));
+          const target = next
+            .filter((t) => t.status === 'OWNED' || t.status === 'THREATENED')
+            .sort((a, b) => b.threat - b.garrison - (a.threat - a.garrison))[0];
+          if (target) {
+            const idx = next.findIndex((x) => x.id === target.id);
+            if (idx >= 0) {
+              next[idx] = { ...next[idx], garrison: next[idx].garrison + offer.garrisonGain };
+            }
+          }
+          return next;
+        });
+      }
+
+      setSettlement((prev) => ({
+        ...prev,
+        amberStock: Math.max(0, prev.amberStock - offer.amberCost),
+        grain: prev.grain + offer.grainGain,
+        resonance: prev.resonance + offer.resonanceGain,
+        granaryLoss: offer.granaryLossReduction
+          ? Math.max(2, prev.granaryLoss - offer.granaryLossReduction)
+          : prev.granaryLoss,
+        conduitLoss: offer.conduitLossReduction
+          ? Math.max(1, prev.conduitLoss - offer.conduitLossReduction)
+          : prev.conduitLoss,
+        villagerHappiness: Math.max(
+          0,
+          Math.min(100, prev.villagerHappiness + offer.happinessGain)
+        ),
+        caravanContractsDone: [...prev.caravanContractsDone, offer.id],
+      }));
+
+      setPillars((prev) => ({
+        ...prev,
+        folk: Math.min(100, (prev.folk ?? 50) + 2),
+        stores: Math.min(100, (prev.stores ?? 50) + 3),
+      }));
+
+      soundEngine.playVictory();
+    },
+    [settlement.caravanContractsDone, settlement.amberStock]
+  );
+
+  const handleApplyPrologueOutcome = useCallback((outcome: PrologueChoiceOutcome) => {
+    if (outcome.intelDelta) {
+      setCarryoverStores((prev) => ({
+        ...prev,
+        intel: prev.intel + outcome.intelDelta!,
+      }));
+    }
+    if (outcome.happinessDelta) {
+      setSettlement((prev) => ({
+        ...prev,
+        villagerHappiness: Math.min(100, prev.villagerHappiness + outcome.happinessDelta!),
+      }));
+    }
+    if (outcome.favorRootwrightDelta) {
+      setClanFavor((prev) => ({
+        ...prev,
+        ROOTWRIGHT_GUILD: Math.min(
+          100,
+          (prev.ROOTWRIGHT_GUILD ?? 25) + outcome.favorRootwrightDelta!
+        ),
+      }));
+    }
+    setStoryFlags((prev) =>
+      prev.includes(outcome.choiceTag) ? prev : [...prev, outcome.choiceTag]
+    );
+    soundEngine.playSelect();
+  }, []);
+
+  const handleCompletePrologue = useCallback((targetView: DialogueStartTarget) => {
+    setStoryFlags((prev) =>
+      prev.includes('act1_prologue_done') ? prev : [...prev, 'act1_prologue_done']
+    );
+    setCampaignSubView(targetView);
+    soundEngine.playSelect();
+  }, []);
+
+  const handleAnswerTerritoryRequest = useCallback(
+    (territoryId: string, choice: TerritoryStoryChoice) => {
+      if (resolvedTerritoryRequests[territoryId]) return;
+      const story = TERRITORY_STORIES[territoryId];
+      const terr = territories.find((t) => t.id === territoryId);
+      const targetClan = story?.speakerClan ?? terr?.clanId ?? 'CINDER_PACK';
+
+      setResolvedTerritoryRequests((prev) => ({
+        ...prev,
+        [territoryId]: choice.id,
+      }));
+
+      if (choice.sunpetalsDelta) {
+        setSunpetals((s) => Math.max(0, s + choice.sunpetalsDelta!));
+      }
+      if (choice.shardsDelta) {
+        setShards((s) => Math.max(0, s + choice.shardsDelta!));
+      }
+      if (choice.favorDelta) {
+        setClanFavor((prev) => ({
+          ...prev,
+          [targetClan]: Math.max(0, Math.min(100, (prev[targetClan] ?? 0) + choice.favorDelta!)),
+        }));
+      }
+      if (choice.grudgeDelta) {
+        setGrudge((prev) => ({
+          ...prev,
+          [targetClan]: Math.max(0, Math.min(100, (prev[targetClan] ?? 0) + choice.grudgeDelta!)),
+        }));
+      }
+      if (choice.setsFlag) {
+        setStoryFlags((prev) =>
+          prev.includes(choice.setsFlag!) ? prev : [...prev, choice.setsFlag!]
+        );
+      }
+
+      if (
+        choice.grainDelta ||
+        choice.resonanceDelta ||
+        choice.amberDelta ||
+        choice.happinessDelta
+      ) {
+        setSettlement((prev) => ({
+          ...prev,
+          grain: Math.max(0, prev.grain + (choice.grainDelta ?? 0)),
+          resonance: Math.max(0, prev.resonance + (choice.resonanceDelta ?? 0)),
+          amberStock: Math.max(0, prev.amberStock + (choice.amberDelta ?? 0)),
+          villagerHappiness: Math.max(
+            0,
+            Math.min(100, prev.villagerHappiness + (choice.happinessDelta ?? 0))
+          ),
+        }));
+      }
+
+      soundEngine.playSelect();
+    },
+    [resolvedTerritoryRequests, territories]
+  );
+
   const activeSeasonEncounter = useMemo(
     () =>
       HEARTH_ENCOUNTERS.find(
@@ -3157,7 +4222,20 @@ export default function App() {
     setDeployedCompanionIds(INITIAL_COMPANIONS.map((c) => c.id));
     setDefenseHistory([]);
     setVisitedEncounterIds([]);
-    setCampaignSubView('MAP');
+    setPillars(INITIAL_PILLARS);
+    setStoryFlags([]);
+    setDecreeLog([]);
+    setCurrentChapter(1);
+    setQuestSeed(Math.floor(Date.now() % 100000) || 2026);
+    setCarryoverStores(INITIAL_CARRYOVER_STORES);
+    setCompletedQuestIds([]);
+    setCompletedChapterReignsIds([]);
+    setWrongFixPenalties([]);
+    setModelMastery(INITIAL_MODEL_MASTERY);
+    setQuestLog([]);
+    setSettlement(INITIAL_SETTLEMENT_STATE);
+    setResolvedTerritoryRequests({});
+    setCampaignSubView('WILLOWS_END');
     setCouncilFronts([]);
     setSelectedFront(null);
     setSelectedDoctrine('AMBUSH_MINES');
@@ -3166,11 +4244,8 @@ export default function App() {
     setLastSpoilsReport(null);
     setRunMode('CAMPAIGN');
     setScreenState('CAMPAIGN_MAP');
-    const s1Encounter = HEARTH_ENCOUNTERS.find((e) => e.season === 1) ?? null;
-    if (s1Encounter) {
-      setModalEncounter(s1Encounter);
-      setEncounterModalOpen(true);
-    }
+    setEncounterModalOpen(false);
+    setModalEncounter(null);
     soundEngine.playSelect();
   }, [claimedDrillBonusIds.length]);
 
@@ -3252,11 +4327,12 @@ export default function App() {
           setScreenState('TRIAL_HUB');
         }}
         onEnterCampaign={() => {
+          const isFirstEntry = !campaignStarted;
           setCampaignStarted(true);
           setRunMode('CAMPAIGN');
-          setCampaignSubView('MAP');
+          setCampaignSubView(isFirstEntry ? 'WILLOWS_END' : 'MAP');
           setScreenState('CAMPAIGN_MAP');
-          if (activeSeasonEncounter) {
+          if (!isFirstEntry && activeSeasonEncounter) {
             setModalEncounter(activeSeasonEncounter);
             setEncounterModalOpen(true);
           }
@@ -3285,6 +4361,22 @@ export default function App() {
           drillsCompletedCount={completedDrillIds.length}
           kennelCount={kennel.length}
           activeSeasonEncounter={activeSeasonEncounter}
+          pillars={pillars}
+          storyFlags={storyFlags}
+          decreeLog={decreeLog}
+          activePillarCrisis={activePillarCrisis}
+          currentChapter={currentChapter}
+          questSeed={questSeed}
+          carryoverStores={carryoverStores}
+          completedQuestIds={completedQuestIds}
+          completedChapterReignsIds={completedChapterReignsIds}
+          wrongFixPenalties={wrongFixPenalties}
+          modelMastery={modelMastery}
+          questLog={questLog}
+          kennel={kennel}
+          deployedIds={deployedCompanionIds}
+          settlement={settlement}
+          resolvedTerritoryRequests={resolvedTerritoryRequests}
           lastSpoilsReport={lastSpoilsReport}
           finalChoice={finalChoice}
           onReturnTitle={() => setScreenState('TITLE_MENU')}
@@ -3298,6 +4390,21 @@ export default function App() {
             setKennelReturnTo('CAMPAIGN_MAP');
             setScreenState('KENNEL');
           }}
+          onOpenDecrees={() => {
+            setCampaignSubView('DECREES');
+            soundEngine.playSelect();
+          }}
+          onNavigateSubView={(view) => {
+            setCampaignSubView(view);
+            soundEngine.playSelect();
+          }}
+          onExecuteCommand={handleExecuteCommand}
+          onExecuteTrade={handleExecuteTrade}
+          onAnswerTerritoryRequest={handleAnswerTerritoryRequest}
+          onCommitDiagnosis={handleCommitDiagnosis}
+          onSpendShardAudit={handleSpendShardAudit}
+          onResolveChapterReigns={handleResolveChapterReigns}
+          onAdvanceChapter={handleAdvanceChapter}
           onOpenRelations={() => {
             setCampaignSubView('RELATIONS');
             soundEngine.playSelect();
@@ -3380,6 +4487,9 @@ export default function App() {
             }
             soundEngine.playHeal();
           }}
+          onExecuteMilestoneTrade={handleExecuteMilestoneTrade}
+          onApplyPrologueOutcome={handleApplyPrologueOutcome}
+          onCompletePrologue={handleCompletePrologue}
           onOpenCouncil={openCouncil}
           onOpenEncounter={() => {
             if (activeSeasonEncounter) {
@@ -3433,12 +4543,43 @@ export default function App() {
                 cooldownSeasons: Math.max(0, c.cooldownSeasons - 1),
               }))
             );
+            const nextSeason = Math.min(12, season + 1);
+            const lostBorder = lastSpoilsReport?.territoryResolutions.some((r) => !r.held);
+            setSettlement((prev) => {
+              const netGrain = prev.granaryHarvest - prev.granaryLoss - prev.granaryDemand;
+              const netRes = prev.conduitGenerated - prev.conduitLoss - prev.conduitDemand;
+              const nextGrain = Math.max(0, prev.grain + netGrain);
+              const nextRes = Math.max(0, prev.resonance + netRes);
+              const moodDelta = lostBorder ? -3 : debriefVictory ? 3 : 0;
+              return {
+                ...prev,
+                grain: nextGrain,
+                resonance: nextRes,
+                amberStock: prev.amberStock + 1,
+                assignedHands: 4,
+                caravanContractsDone: [],
+                villagerHappiness: Math.max(
+                  0,
+                  Math.min(100, prev.villagerHappiness + moodDelta)
+                ),
+                history6Periods: [
+                  ...prev.history6Periods.slice(1),
+                  {
+                    period: `S${nextSeason}`,
+                    grainNet: netGrain,
+                    grainStock: nextGrain,
+                    resonanceNet: netRes,
+                    resonanceCharge: nextRes,
+                    amberProduced: 2,
+                  },
+                ],
+              };
+            });
             if (season >= 12) {
               setCampaignSubView('EPILOGUE');
             } else {
-              const nextSeason = season + 1;
               setSeason(nextSeason);
-              setCampaignSubView('MAP');
+              setCampaignSubView('WILLOWS_END');
               const nextEnc = HEARTH_ENCOUNTERS.find(
                 (e) => e.season === nextSeason && !visitedEncounterIds.includes(e.id)
               );
@@ -3527,6 +4668,7 @@ export default function App() {
   const beaconCounts = countActiveBeacons(tiles);
   const zoneCounts = countControlledZones(tiles);
   const flagState = getFlagStatus(units, tiles);
+  const convoyState = getConvoyStatus(units, tiles);
   const currentPlinthHpTotal = totalShrineHp(tiles);
   const currentBeaconHpTotal = totalBeaconHp(tiles);
   const currentOpType = activeMission.operationType ?? 'DEFENSE';
@@ -3547,6 +4689,8 @@ export default function App() {
       ? currentBeaconHpTotal
       : currentOpType === 'ZONE_CONTROL'
       ? zoneCounts.player
+      : currentOpType === 'ESCORT_CONVOY'
+      ? convoyState.hp
       : currentOpType === 'CAPTURE_FLAG' || currentOpType === 'BATTLE_ROYALE'
       ? squadHpTotal
       : currentPlinthHpTotal;
@@ -3556,6 +4700,8 @@ export default function App() {
       ? Math.max(1, beaconCounts.total * 4)
       : currentOpType === 'ZONE_CONTROL'
       ? Math.max(1, zoneCounts.total)
+      : currentOpType === 'ESCORT_CONVOY'
+      ? Math.max(1, convoyState.maxHp)
       : currentOpType === 'CAPTURE_FLAG' || currentOpType === 'BATTLE_ROYALE'
       ? Math.max(1, squadHpMax)
       : Math.max(1, shrinesTotal * 4);
@@ -3604,6 +4750,10 @@ export default function App() {
                   ? flagState.carrier
                     ? `Core: ${flagState.carrier.name}`
                     : 'Core: Vault / Dropped'
+                  : currentOpType === 'ESCORT_CONVOY'
+                  ? convoyState.convoy
+                    ? `Convoy ${convoyState.hp}/${convoyState.maxHp} HP`
+                    : 'Convoy Lost'
                   : currentOpType === 'ZONE_CONTROL'
                   ? `Zones ${zoneCounts.player}-${zoneCounts.enemy} (${zoneCounts.total})`
                   : currentOpType === 'BATTLE_ROYALE'
@@ -3704,6 +4854,7 @@ export default function App() {
           isPrebase={screenState === 'PREBASE'}
           activeDrill={runMode === 'DRILL' ? activeDrill : null}
           activeStoryBeat={activeStoryBeat}
+          activeObjectiveShift={activeObjectiveShift}
           onDismissStoryBeat={() => setActiveStoryBeat(null)}
           isBossEncounter={Boolean(activeMission.isBossEncounter)}
           operationType={currentOpType}
@@ -3720,6 +4871,9 @@ export default function App() {
           zonesEnemy={zoneCounts.enemy}
           zonesTotal={zoneCounts.total}
           flagCarriedBy={flagState.carrier ? flagState.carrier.name : null}
+          convoyHp={convoyState.convoy ? convoyState.hp : 0}
+          convoyMaxHp={convoyState.maxHp}
+          convoyActive={Boolean(convoyState.convoy)}
           enemiesRemaining={currentEnemiesCount}
           remainingFp={prebasePlan.fortificationBudget - prebasePlan.spentPoints}
         />

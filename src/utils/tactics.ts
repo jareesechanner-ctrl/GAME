@@ -65,6 +65,8 @@ export function buildGridFromMission(mission: MissionConfig): Tile[][] {
   const charMap: Record<string, TerrainType> = {
     '.': 'PLAIN',
     B: 'BLOSSOM',
+    T: 'THICKET',
+    H: 'HIGH_GROUND',
     M: 'MONOLITH',
     C: 'CONDUIT',
     S: 'SHRINE',
@@ -220,6 +222,8 @@ export function isWalkableTerrain(terrain: TerrainType): boolean {
   return (
     terrain === 'PLAIN' ||
     terrain === 'BLOSSOM' ||
+    terrain === 'THICKET' ||
+    terrain === 'HIGH_GROUND' ||
     terrain === 'CONDUIT' ||
     terrain === 'FLAG_PEDESTAL' ||
     terrain === 'EXTRACT_ZONE' ||
@@ -227,6 +231,10 @@ export function isWalkableTerrain(terrain: TerrainType): boolean {
     terrain === 'ZONE_B' ||
     terrain === 'ZONE_C'
   );
+}
+
+export function getTerrainMoveCost(terrain: TerrainType): number {
+  return terrain === 'THICKET' ? 2 : 1;
 }
 
 export function getUnitAt(units: Unit[], x: number, y: number): Unit | undefined {
@@ -240,13 +248,13 @@ export function getReachableTiles(
 ): GridCoord[] {
   if (unit.hasMoved || unit.rooted) return [];
 
-  const visited = new Map<string, number>();
+  const bestDist = new Map<string, number>();
   const queue: Array<{ x: number; y: number; dist: number }> = [
     { x: unit.x, y: unit.y, dist: 0 },
   ];
-  visited.set(`${unit.x},${unit.y}`, 0);
+  bestDist.set(`${unit.x},${unit.y}`, 0);
 
-  const reachable: GridCoord[] = [];
+  const reachableMap = new Map<string, GridCoord>();
   const dirs = [
     [1, 0],
     [-1, 0],
@@ -255,9 +263,13 @@ export function getReachableTiles(
   ];
 
   while (queue.length > 0) {
+    queue.sort((a, b) => a.dist - b.dist);
     const cur = queue.shift()!;
+    const curKey = `${cur.x},${cur.y}`;
+    if (cur.dist > (bestDist.get(curKey) ?? Infinity)) continue;
+
     if (cur.dist > 0 && !getUnitAt(units, cur.x, cur.y)) {
-      reachable.push({ x: cur.x, y: cur.y });
+      reachableMap.set(curKey, { x: cur.x, y: cur.y });
     }
     if (cur.dist >= unit.moveRange) continue;
 
@@ -265,21 +277,25 @@ export function getReachableTiles(
       const nx = cur.x + dx;
       const ny = cur.y + dy;
       if (!inBounds(nx, ny)) continue;
-      if (!isWalkableTerrain(tiles[ny][nx].terrain)) continue;
+      const nextTile = tiles[ny][nx];
+      if (!isWalkableTerrain(nextTile.terrain)) continue;
 
       const blocker = getUnitAt(units, nx, ny);
       if (blocker && blocker.faction !== unit.faction) continue;
 
+      const stepCost = getTerrainMoveCost(nextTile.terrain);
+      const nextDist = cur.dist + stepCost;
+      if (nextDist > unit.moveRange) continue;
+
       const key = `${nx},${ny}`;
-      const nextDist = cur.dist + 1;
-      if (!visited.has(key) || visited.get(key)! > nextDist) {
-        visited.set(key, nextDist);
+      if (!bestDist.has(key) || bestDist.get(key)! > nextDist) {
+        bestDist.set(key, nextDist);
         queue.push({ x: nx, y: ny, dist: nextDist });
       }
     }
   }
 
-  return reachable;
+  return Array.from(reachableMap.values());
 }
 
 export function getTargetableTiles(
@@ -291,7 +307,12 @@ export function getTargetableTiles(
 ): GridCoord[] {
   if (unit.hasActed) return [];
 
-  const effMaxRange = getEffectiveAbilityRange(ability.maxRange, mutatorId);
+  const attackerTerrain = tiles[unit.y]?.[unit.x]?.terrain;
+  const effMaxRange = getEffectiveAbilityRange(
+    ability.maxRange,
+    mutatorId,
+    attackerTerrain
+  );
   const targets: GridCoord[] = [];
   for (let y = 0; y < GRID_ROWS; y++) {
     for (let x = 0; x < GRID_COLS; x++) {
@@ -683,7 +704,23 @@ export function applyTileEntryEffects(
     return { killsAdded };
   }
 
-  if (unit.faction === 'PLAYER' && tile.hasFlag && !unit.carryingFlag) {
+  if (unit.isConvoy && tile.terrain === 'EXTRACT_ZONE') {
+    popups.push({
+      id: makeId('pop'),
+      x: unit.x,
+      y: unit.y,
+      text: 'Convoy Extracted!',
+      tone: 'heal',
+    });
+    events.push({
+      id: makeId('evt'),
+      turn,
+      text: `${unit.name} reached the Extraction Pad safely!`,
+      tone: 'objective',
+    });
+  }
+
+  if (unit.faction === 'PLAYER' && !unit.isConvoy && tile.hasFlag && !unit.carryingFlag) {
     tile.hasFlag = false;
     unit.carryingFlag = true;
     popups.push({
@@ -1816,6 +1853,10 @@ export function previewMoveAndStrikeOptions(
         ? 'Blossom: +1 Armor & +2 HP / turn'
         : 'Blossom: +1 Armor & +1 HP / turn'
     );
+  } else if (destTile.terrain === 'THICKET') {
+    tileNotes.push('Thicket: Dense brush (2 Move cost to enter)');
+  } else if (destTile.terrain === 'HIGH_GROUND') {
+    tileNotes.push('High Ground: +1 Attack Range from elevation');
   } else if (destTile.terrain === 'CONDUIT') {
     tileNotes.push(
       mutatorId === 'OVERCHARGED_CONDUITS'
@@ -1993,7 +2034,6 @@ export function findBoardComboHighlights(
 
     for (const ab of player.abilities) {
       if (ab.epCost > ep || ab.placeTrap || ab.healAmount) continue;
-      const effMax = getEffectiveAbilityRange(ab.maxRange, mutatorId);
 
       // 1. Check enemies for collision / chasm / trap / marked synergies
       for (const enemy of unitsIn) {
@@ -2002,6 +2042,11 @@ export function findBoardComboHighlights(
         let canReach = false;
         let sampleOrigin: GridCoord | null = null;
         for (const pos of positions) {
+          const effMax = getEffectiveAbilityRange(
+            ab.maxRange,
+            mutatorId,
+            tilesIn[pos.y]?.[pos.x]?.terrain
+          );
           const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
           if (d >= ab.minRange && d <= effMax) {
             canReach = true;
@@ -2015,6 +2060,11 @@ export function findBoardComboHighlights(
           const isPull = (ab.pullDistance ?? 0) > 0 && ab.pushDistance === 0;
           const dist = isPull ? ab.pullDistance ?? 1 : ab.pushDistance;
           for (const pos of positions) {
+            const effMax = getEffectiveAbilityRange(
+              ab.maxRange,
+              mutatorId,
+              tilesIn[pos.y]?.[pos.x]?.terrain
+            );
             const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
             if (d < ab.minRange || d > effMax) continue;
             const vec = isPull
@@ -2123,6 +2173,11 @@ export function findBoardComboHighlights(
         for (let px = 0; px < GRID_COLS; px++) {
           if (tilesIn[py]?.[px]?.terrain !== 'VOLATILE_POD') continue;
           const reachableByPlayer = positions.some((pos) => {
+            const effMax = getEffectiveAbilityRange(
+              ab.maxRange,
+              mutatorId,
+              tilesIn[pos.y]?.[pos.x]?.terrain
+            );
             const d = manhattan(pos.x, pos.y, px, py);
             return d >= ab.minRange && d <= effMax;
           });
@@ -2808,6 +2863,28 @@ export function getFlagStatus(
   return { carrier: null, flagCoord: null, extracted: false };
 }
 
+export function getConvoyStatus(
+  units: Unit[],
+  tiles: Tile[][]
+): {
+  convoy: Unit | null;
+  extracted: boolean;
+  hp: number;
+  maxHp: number;
+} {
+  const convoy = units.find((u) => u.isConvoy && u.hp > 0) ?? null;
+  if (!convoy) {
+    return { convoy: null, extracted: false, hp: 0, maxHp: 9 };
+  }
+  const onExtract = tiles[convoy.y]?.[convoy.x]?.terrain === 'EXTRACT_ZONE';
+  return {
+    convoy,
+    extracted: onExtract,
+    hp: convoy.hp,
+    maxHp: convoy.maxHp,
+  };
+}
+
 export function applyBattleRoyaleStormDamage(
   unitsIn: Unit[],
   tiles: Tile[][],
@@ -2957,49 +3034,6 @@ export function resolveTameTarget(
   };
 }
 
-/**
- * Scores the hazard payoff of an enemy shoving `targetUnit` when attacking it
- * from (fromX, fromY). Mirrors the player-facing push-into-hazard preview:
- * the AI prefers attack angles that slam a construct into a chasm, a volatile
- * pod, a monolith, or onto a telegraphed mutator tile. Returns a score bonus
- * (0 when the shove achieves nothing). Positioning hazards for the enemy's own
- * resting tile are handled separately by the storm/hazard penalty.
- */
-export function scoreEnemyPushPayoff(
-  targetUnit: Unit,
-  fromX: number,
-  fromY: number,
-  pushDistance: number,
-  tiles: Tile[][],
-  units: Unit[]
-): number {
-  if (pushDistance <= 0) return 0;
-  const vec = computePushVector(fromX, fromY, targetUnit.x, targetUnit.y);
-  const res = previewPush(targetUnit, vec.x, vec.y, pushDistance, tiles, units);
-
-  if (res.instantKill) return 130; // shoved off a chasm edge — a free kill
-  if (res.collisionType === 'VOLATILE_POD') return 72; // chain detonation (armor-piercing)
-
-  const landTile = tiles[res.finalY]?.[res.finalX];
-  if (landTile?.hazardWarning === 'RIFT_OPEN') return 55; // tile cracks into a chasm next turn
-  if (res.collisionType === 'MONOLITH') return 30; // +2 collision damage
-  if (
-    landTile?.hazardWarning === 'CONDUIT_SURGE' ||
-    landTile?.hazardWarning === 'ASH_SQUALL'
-  ) {
-    return 18; // next-turn surge/squall chip + extra displacement
-  }
-  if (
-    res.collisionType === 'UNIT' ||
-    res.collisionType === 'BEACON' ||
-    res.collisionType === 'EDGE' ||
-    res.collisionType === 'SHRINE'
-  ) {
-    return 10; // +1 collision damage
-  }
-  return 0;
-}
-
 export function moveAndTelegraphEnemies(
   unitsIn: Unit[],
   tiles: Tile[][],
@@ -3035,13 +3069,17 @@ export function moveAndTelegraphEnemies(
     if (enemy.faction !== 'ENEMY' || enemy.hp <= 0) continue;
 
     const ability = enemy.abilities[0];
-    const effAbilityMaxRange = getEffectiveAbilityRange(ability.maxRange, mutatorId);
     const playerUnits = units.filter((u) => u.faction === 'PLAYER' && u.hp > 0);
+    const convoyUnit = playerUnits.find((u) => u.isConvoy) ?? null;
     const playerTargets = playerUnits.map((u) => ({
       x: u.x,
       y: u.y,
       priority:
-        operationType === 'CAPTURE_FLAG' && u.carryingFlag
+        operationType === 'ESCORT_CONVOY' && u.isConvoy
+          ? 3.6
+          : u.isConvoy
+          ? 2.8
+          : operationType === 'CAPTURE_FLAG' && u.carryingFlag
           ? 3.5
           : shrines.length === 0
           ? 2.2
@@ -3078,6 +3116,11 @@ export function moveAndTelegraphEnemies(
 
     for (const pos of reachable) {
       const posTile = tiles[pos.y]?.[pos.x];
+      const effAbilityMaxRange = getEffectiveAbilityRange(
+        ability.maxRange,
+        mutatorId,
+        posTile?.terrain
+      );
       const stormPenalty =
         posTile?.stormState === 'ACTIVE'
           ? -95
@@ -3086,6 +3129,13 @@ export function moveAndTelegraphEnemies(
           : posTile?.hazardWarning
           ? -12
           : 0;
+      const highGroundBonus =
+        posTile?.terrain === 'HIGH_GROUND'
+          ? ability.maxRange >= 2
+            ? 14
+            : 6
+          : 0;
+      const thicketPenalty = posTile?.terrain === 'THICKET' ? -4 : 0;
       const zoneBonus =
         operationType === 'ZONE_CONTROL' && posTile && isZoneTerrain(posTile.terrain)
           ? posTile.zoneOwner !== 'ENEMY'
@@ -3095,6 +3145,10 @@ export function moveAndTelegraphEnemies(
       const flagGuardBonus =
         operationType === 'CAPTURE_FLAG' && flagCoord
           ? Math.max(0, 14 - manhattan(pos.x, pos.y, flagCoord.x, flagCoord.y) * 3)
+          : 0;
+      const convoyInterceptBonus =
+        operationType === 'ESCORT_CONVOY' && convoyUnit
+          ? Math.max(0, 16 - manhattan(pos.x, pos.y, convoyUnit.x + 1, convoyUnit.y) * 3)
           : 0;
 
       const minPlayerDist = playerUnits.reduce(
@@ -3112,20 +3166,15 @@ export function moveAndTelegraphEnemies(
       for (const tgt of allTargets) {
         const dist = manhattan(pos.x, pos.y, tgt.x, tgt.y);
         if (dist >= ability.minRange && dist <= effAbilityMaxRange) {
-          // Reward attack angles that shove a player construct into a hazard
-          // (chasm, volatile pod, monolith, or a telegraphed mutator tile).
-          const occ = getUnitAt(units, tgt.x, tgt.y);
-          const pushPayoff =
-            occ && occ.faction === 'PLAYER'
-              ? scoreEnemyPushPayoff(occ, pos.x, pos.y, ability.pushDistance, tiles, units)
-              : 0;
           const score =
             100 * tgt.priority +
             retreatBonus +
+            highGroundBonus +
+            thicketPenalty +
             zoneBonus +
             flagGuardBonus +
-            stormPenalty +
-            pushPayoff -
+            convoyInterceptBonus +
+            stormPenalty -
             manhattan(enemy.x, enemy.y, pos.x, pos.y);
           if (score > bestScore) {
             bestScore = score;
@@ -3157,8 +3206,11 @@ export function moveAndTelegraphEnemies(
             distToZone * 8 +
             tgt.priority +
             retreatBonus * 0.25 +
+            highGroundBonus * 0.5 +
+            thicketPenalty +
             zoneBonus +
             flagGuardBonus +
+            convoyInterceptBonus +
             stormPenalty;
           if (score > bestScore) {
             bestScore = score;

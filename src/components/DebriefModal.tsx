@@ -130,6 +130,10 @@ export const DebriefModal: React.FC<DebriefModalProps> = ({
                 ? victory
                   ? 'Debrief: Sector Grid Locked'
                   : 'Debrief: Sector Lost'
+                : opType === 'ESCORT_CONVOY'
+                ? victory
+                  ? 'Debrief: Convoy Safely Extracted'
+                  : 'Debrief: Supply Convoy Lost'
                 : opType === 'BATTLE_ROYALE'
                 ? victory
                   ? 'Debrief: Crucible Champions'
@@ -171,7 +175,7 @@ export const DebriefModal: React.FC<DebriefModalProps> = ({
             <div className="text-lg font-mono font-bold tabular-nums text-slate-900">
               {opType === 'ASSAULT'
                 ? `${Math.max(0, beaconsTotal - beaconsRemaining)}/${beaconsTotal}`
-                : opType === 'CAPTURE_FLAG'
+                : opType === 'CAPTURE_FLAG' || opType === 'ESCORT_CONVOY'
                 ? victory
                   ? '1/1'
                   : '0/1'
@@ -186,6 +190,8 @@ export const DebriefModal: React.FC<DebriefModalProps> = ({
                 ? 'Beacons Shattered'
                 : opType === 'CAPTURE_FLAG'
                 ? 'Core Extracted'
+                : opType === 'ESCORT_CONVOY'
+                ? 'Convoy Extracted'
                 : opType === 'ZONE_CONTROL'
                 ? 'Zones Held'
                 : opType === 'BATTLE_ROYALE'
@@ -231,6 +237,8 @@ export const DebriefModal: React.FC<DebriefModalProps> = ({
                       ? 'Zones'
                       : opType === 'ASSAULT'
                       ? 'Beacon HP'
+                      : opType === 'ESCORT_CONVOY'
+                      ? 'Convoy HP'
                       : opType === 'CAPTURE_FLAG' || opType === 'BATTLE_ROYALE'
                       ? 'Squad HP'
                       : 'Plinth HP'}

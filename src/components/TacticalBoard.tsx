@@ -28,6 +28,8 @@ import {
 } from '../utils/tactics';
 import {
   BeaconSprite,
+  ConvoyClassIcon,
+  ConvoySprite,
   EmberMineSprite,
   ExtractZoneSprite,
   FlagCoreSprite,
@@ -349,6 +351,12 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   if (tile.terrain === 'BLOSSOM') {
                     terrainSurface =
                       'bg-[#14532d]/28 border border-[#86efac]/60 hover:bg-[#14532d]/38 hover:border-[#bbf7d0]';
+                  } else if (tile.terrain === 'THICKET') {
+                    terrainSurface =
+                      'bg-[#365314]/38 border border-[#84cc16]/60 hover:bg-[#365314]/48 hover:border-[#bef264]';
+                  } else if (tile.terrain === 'HIGH_GROUND') {
+                    terrainSurface =
+                      'bg-[#b45309]/24 border border-[#fbbf24]/80 shadow-[inset_0_2px_0_rgba(254,243,199,0.5),inset_0_-3px_0_rgba(120,53,15,0.45)] hover:bg-[#b45309]/34 hover:border-[#fde68a]';
                   } else if (tile.terrain === 'CONDUIT') {
                     terrainSurface =
                       'bg-[#0c4a6e]/25 border border-[#38bdf8]/60 hover:bg-[#0c4a6e]/35 hover:border-[#7dd3fc]';
@@ -402,6 +410,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                     x <= 2 &&
                     (tile.terrain === 'PLAIN' ||
                       tile.terrain === 'BLOSSOM' ||
+                      tile.terrain === 'THICKET' ||
+                      tile.terrain === 'HIGH_GROUND' ||
                       tile.terrain === 'CONDUIT' ||
                       tile.terrain === 'EXTRACT_ZONE');
 
@@ -611,6 +621,86 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                             <circle cx="10" cy="9.5" r="1.8" fill="#fef3c7" />
                           </g>
                         </svg>
+                      )}
+
+                      {/* Briar Thicket Dense Brush Overlay */}
+                      {tile.terrain === 'THICKET' && (
+                        <>
+                          <svg
+                            viewBox="0 0 64 64"
+                            className="absolute inset-0 w-full h-full pointer-events-none"
+                            aria-hidden="true"
+                          >
+                            <circle cx="13" cy="14" r="8" fill="#365314" fillOpacity="0.58" />
+                            <circle cx="51" cy="14" r="7" fill="#3f6212" fillOpacity="0.55" />
+                            <circle cx="15" cy="50" r="8" fill="#3f6212" fillOpacity="0.58" />
+                            <circle cx="50" cy="49" r="9" fill="#365314" fillOpacity="0.58" />
+                            <path
+                              d="M6 20 C16 14, 24 24, 14 30 M58 18 C48 14, 42 24, 52 29 M8 44 C18 40, 22 50, 14 56 M56 45 C46 40, 42 52, 50 57"
+                              stroke="#bef264"
+                              strokeWidth="1.6"
+                              strokeOpacity="0.65"
+                              strokeLinecap="round"
+                              fill="none"
+                            />
+                            <path
+                              d="M11 11 L15 16 M49 12 L45 17 M12 52 L17 47 M52 51 L47 46"
+                              stroke="#1a2e05"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          {!unit && !tile.trap && !tile.hasFlag && !reachable && (
+                            <span className="relative z-10 px-1 rounded-xs bg-[#1a2e05]/85 border border-[#84cc16]/50 text-[8px] font-mono font-bold text-[#d9f99d] leading-tight pointer-events-none">
+                              Thicket · 2 Mv
+                            </span>
+                          )}
+                        </>
+                      )}
+
+                      {/* High Ground Sunlit Plateau Elevation Overlay */}
+                      {tile.terrain === 'HIGH_GROUND' && (
+                        <>
+                          <svg
+                            viewBox="0 0 64 64"
+                            className="absolute inset-0 w-full h-full pointer-events-none"
+                            aria-hidden="true"
+                          >
+                            <path
+                              d="M6 52 L11 45 H53 L58 52 V58 H6 Z"
+                              fill="#78350f"
+                              fillOpacity="0.52"
+                            />
+                            <path
+                              d="M8 14 L14 8 H50 L56 14"
+                              stroke="#fef3c7"
+                              strokeWidth="1.8"
+                              strokeOpacity="0.72"
+                              strokeLinecap="round"
+                              fill="none"
+                            />
+                            <path
+                              d="M12 46 H52"
+                              stroke="#fbbf24"
+                              strokeWidth="1.6"
+                              strokeOpacity="0.75"
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d="M27 16 L32 10 L37 16"
+                              stroke="#fef3c7"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              fill="none"
+                            />
+                          </svg>
+                          {!unit && !tile.trap && !tile.hasFlag && !reachable && (
+                            <span className="relative z-10 px-1 rounded-xs bg-[#78350f]/85 border border-[#fbbf24]/60 text-[8px] font-mono font-bold text-[#fef3c7] leading-tight pointer-events-none">
+                              High · +1 Rng
+                            </span>
+                          )}
+                        </>
                       )}
 
                       {/* Conduit Runic Stone Socket */}
@@ -831,12 +921,16 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                             <div className="absolute inset-1 rounded-full border-2 border-[#38bdf8] bg-[#0ea5e9]/10 z-10" />
                           )}
 
-                          {/* Flag / Vault Core Carrier Stamp */}
-                          {unit.carryingFlag && (
+                          {/* Flag / Vault Core Carrier Stamp or Convoy Stamp */}
+                          {unit.carryingFlag ? (
                             <div className="absolute -top-0.5 left-1/2 -translate-x-1/2 z-30 px-1.5 py-0.5 rounded-xs bg-[#ea580c] text-white border border-white text-[8px] font-mono font-bold leading-none shadow-sm">
                               CORE
                             </div>
-                          )}
+                          ) : unit.isConvoy ? (
+                            <div className="absolute -top-0.5 left-1/2 -translate-x-1/2 z-30 px-1.5 py-0.5 rounded-xs bg-[#b45309] text-white border border-white text-[8px] font-mono font-bold leading-none shadow-sm">
+                              CONVOY
+                            </div>
+                          ) : null}
 
                           {/* Marked Indicator */}
                           {unit.marked && (
@@ -882,7 +976,15 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
                           {/* Unit Medallion (Circular Portrait Token) OR Ground-Standing Vector Sprite */}
                           <div className="relative z-10">
-                            {tokenView === 'PORTRAIT' && !imgErrors[portraitKey] ? (
+                            {unit.isConvoy ? (
+                              <div
+                                className={`w-11 h-11 sm:w-13 sm:h-13 flex items-center justify-center transition-transform duration-150 ${
+                                  unit.hasMoved && unit.hasActed ? 'opacity-70 saturate-75' : ''
+                                }`}
+                              >
+                                <ConvoySprite className="w-full h-full drop-shadow-[0_2px_3px_rgba(15,23,42,0.75)]" />
+                              </div>
+                            ) : tokenView === 'PORTRAIT' && !imgErrors[portraitKey] ? (
                               <div
                                 className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 overflow-hidden shadow-md transition-transform duration-150 ${
                                   unitMeta.frameBgClass
@@ -931,9 +1033,17 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                             {/* Stylized Unit-Class Emblem Stamp */}
                             <div
                               className="absolute -bottom-0.5 -left-1 w-4 h-4 rounded-full bg-[#faf6f0] border border-slate-800 flex items-center justify-center shadow-xs"
-                              title={`${unitMeta.classTitle} · ${unitMeta.roleTag}`}
+                              title={
+                                unit.isConvoy
+                                  ? 'Supply Convoy · Escort Objective'
+                                  : `${unitMeta.classTitle} · ${unitMeta.roleTag}`
+                              }
                             >
-                              <UnitClassIcon unitClass={unit.unitClass} className="w-2.5 h-2.5" />
+                              {unit.isConvoy ? (
+                                <ConvoyClassIcon className="w-2.5 h-2.5" />
+                              ) : (
+                                <UnitClassIcon unitClass={unit.unitClass} className="w-2.5 h-2.5" />
+                              )}
                             </div>
 
                             {/* Armor Badge Stamp when Armored */}
@@ -1580,6 +1690,14 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-[#f97316]" />
             Blossom (+1 Armor · +1 HP)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#4d7c0f] border border-[#1a2e05]" />
+            Thicket (2 Move Cost)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-[#fbbf24] border border-[#92400e]" />
+            High Ground (+1 Range)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rotate-45 border border-[#0ea5e9] bg-[#e0f2fe]" />

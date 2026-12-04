@@ -68,6 +68,15 @@ export const ELDER_BRAM_PORTRAIT =
 export const VEYRA_PORTRAIT =
   '/src/assets/images/portrait_veyra_nomad_1796300976988.jpg';
 
+export const WILLOWS_END_CAMP_MAP =
+  '/src/assets/images/willows_end_camp_1796419024455.jpg';
+
+export const LIORA_PORTRAIT =
+  '/src/assets/images/advisor_liora_1796419025044.jpg';
+
+export const MAREN_PORTRAIT =
+  '/src/assets/images/advisor_maren_1796419026222.jpg';
+
 export const BOSS_PORTRAITS: Record<BossId, string> = {
   CINDER_ALPHA: '/src/assets/images/boss_cinder_alpha_1796273277287.jpg',
   PRISM_ARCHON: '/src/assets/images/boss_prism_archon_1796273277389.jpg',
@@ -148,6 +157,17 @@ export function getBattlemapForMission(
       biome: 'abyssal-crucible',
       src: BATTLEMAP_BACKDROPS['abyssal-crucible'],
       label: 'Abyssal Crucible Arena',
+    };
+  }
+  if (
+    operationType === 'ESCORT_CONVOY' ||
+    terrainTemplateId === 'supply-convoy' ||
+    missionId === 'sector-08'
+  ) {
+    return {
+      biome: 'shattered-causeway',
+      src: BATTLEMAP_BACKDROPS['shattered-causeway'],
+      label: 'Coastal Supply Convoy Route',
     };
   }
   if (

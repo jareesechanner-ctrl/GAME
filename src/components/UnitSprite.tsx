@@ -174,6 +174,46 @@ export const UnitSprite: React.FC<UnitSpriteProps> = ({ unitClass, className = '
   }
 };
 
+export const ConvoySprite: React.FC<{ className?: string }> = ({
+  className = 'w-11 h-11',
+}) => (
+  <svg viewBox="0 0 64 64" className={className} fill="none" aria-hidden="true">
+    {/* Armored Canopy */}
+    <path
+      d="M12 24 C12 16, 48 16, 48 24 L50 38 H10 Z"
+      fill="#3B7197"
+      stroke="#1E293B"
+      strokeWidth="2.4"
+      strokeLinejoin="round"
+    />
+    {/* Canvas Trim & Timber Ribbing */}
+    <path d="M16 20 L14 38 M29 18 V38 M43 20 L45 38" stroke="#FAF6F0" strokeWidth="2.2" strokeLinecap="round" />
+    {/* Reinforced Hull Bed */}
+    <rect x="8" y="37" width="46" height="9" rx="2.5" fill="#D97706" stroke="#1E293B" strokeWidth="2.2" />
+    {/* Glowing Sunpetal Lantern Cargo Core */}
+    <circle cx="30" cy="28" r="5.2" fill="#F97316" stroke="#1E293B" strokeWidth="1.8" />
+    <circle cx="30" cy="28" r="2.2" fill="#FEF3C7" />
+    {/* Forward Ram Bumper */}
+    <path d="M53 36 L59 41 L53 46 Z" fill="#64748B" stroke="#1E293B" strokeWidth="2" strokeLinejoin="round" />
+    {/* Iron-Rimmed Caravan Wheels */}
+    <circle cx="19" cy="49" r="6.5" fill="#334155" stroke="#0F172A" strokeWidth="2.2" />
+    <circle cx="19" cy="49" r="2.2" fill="#F59E0B" />
+    <circle cx="43" cy="49" r="6.5" fill="#334155" stroke="#0F172A" strokeWidth="2.2" />
+    <circle cx="43" cy="49" r="2.2" fill="#F59E0B" />
+  </svg>
+);
+
+export const ConvoyClassIcon: React.FC<{ className?: string }> = ({
+  className = 'w-4 h-4',
+}) => (
+  <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+    <rect x="4" y="8" width="16" height="8" rx="2" fill="#D97706" stroke="#1E293B" strokeWidth="1.6" />
+    <circle cx="8" cy="18" r="2.6" fill="#334155" stroke="#1E293B" strokeWidth="1.4" />
+    <circle cx="16" cy="18" r="2.6" fill="#334155" stroke="#1E293B" strokeWidth="1.4" />
+    <path d="M7 8 C7 5, 17 5, 17 8" stroke="#3B7197" strokeWidth="2" />
+  </svg>
+);
+
 export const ShrineSprite: React.FC<{ className?: string; damaged?: boolean }> = ({
   className = 'w-10 h-10',
   damaged,
@@ -354,6 +394,28 @@ export const UnitClassIcon: React.FC<{ unitClass: UnitClass; className?: string 
           <path d="M6 19 H18" stroke="#B45309" strokeWidth="2.4" strokeLinecap="round" />
         </svg>
       );
+    case 'MOSSBACK':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <path d="M4 16 C4 8, 20 8, 20 16 Z" fill="#65A30D" stroke="#1E293B" strokeWidth="1.8" />
+          <circle cx="12" cy="11.5" r="2.2" fill="#F59E0B" />
+        </svg>
+      );
+    case 'BADGER':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <rect x="6" y="7" width="12" height="10" rx="3" fill="#EA580C" stroke="#1E293B" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="2.6" fill="#FEF08A" />
+        </svg>
+      );
+    case 'OWL':
+      return (
+        <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="7" fill="#FAF6F0" stroke="#B45309" strokeWidth="1.8" />
+          <circle cx="9.5" cy="11" r="1.5" fill="#0D9488" />
+          <circle cx="14.5" cy="11" r="1.5" fill="#0D9488" />
+        </svg>
+      );
     case 'DRONE':
       // Ranged Artillery: diamond prism + laser lens
       return (
@@ -396,6 +458,26 @@ export const TerrainIcon: React.FC<{ terrain: string; className?: string }> = ({
           <circle cx="11" cy="17" r="3.2" fill="#FB923C" />
           <circle cx="21" cy="17" r="3.2" fill="#EA580C" />
           <circle cx="16" cy="16" r="2.4" fill="#FEF3C7" stroke="#1E293B" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'THICKET':
+      return (
+        <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="26" height="26" rx="6" fill="#ECFCCB" stroke="#3F6212" strokeWidth="1.6" />
+          <path d="M7 22 C10 13, 22 13, 25 22" stroke="#365314" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M8 15 L15 21 M24 14 L17 21 M16 9 V19" stroke="#4D7C0F" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="11" cy="13" r="2.4" fill="#65A30D" />
+          <circle cx="21" cy="12" r="2.4" fill="#65A30D" />
+          <circle cx="16" cy="10" r="2.4" fill="#84CC16" />
+        </svg>
+      );
+    case 'HIGH_GROUND':
+      return (
+        <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="26" height="26" rx="6" fill="#FEF3C7" stroke="#B45309" strokeWidth="1.6" />
+          <path d="M6 23 L10 16 H22 L26 23 Z" fill="#D97706" fillOpacity="0.35" stroke="#92400E" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M11 16 L13 11 H19 L21 16" fill="#FDE68A" stroke="#92400E" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M16 7 L19 10 H13 Z" fill="#B45309" />
         </svg>
       );
     case 'CONDUIT':

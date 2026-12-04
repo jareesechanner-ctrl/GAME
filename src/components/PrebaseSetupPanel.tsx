@@ -58,6 +58,7 @@ export const PrebaseSetupPanel: React.FC<PrebaseSetupPanelProps> = ({
     CAPTURE_FLAG: 'Vault Heist Prep',
     ZONE_CONTROL: 'Zone Control A·B·C Prep',
     BATTLE_ROYALE: 'Crucible Ring Prep',
+    ESCORT_CONVOY: 'Convoy Escort & Bridge Prep',
   };
 
   const titleByOp: Record<OperationType, string> = {
@@ -66,6 +67,7 @@ export const PrebaseSetupPanel: React.FC<PrebaseSetupPanelProps> = ({
     CAPTURE_FLAG: 'Stage Runners & Escape Traps',
     ZONE_CONTROL: 'Trap Relays & Assign Lanes',
     BATTLE_ROYALE: 'Set Choke Traps & Deploy',
+    ESCORT_CONVOY: 'Set Road Traps & Stage Escort',
   };
 
   return (

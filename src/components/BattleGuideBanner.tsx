@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ChevronRight, X, Target, Swords, Crown, Wind } from 'lucide-react';
+import { ChevronRight, X, Target, Swords, Crown, Wind, AlertTriangle } from 'lucide-react';
 import {
   BattleStoryBeat,
+  ObjectiveShiftSpec,
   OperationType,
   SectorMutatorId,
   TrainingDrillSpec,
@@ -22,6 +23,7 @@ interface BattleGuideBannerProps {
   isPrebase: boolean;
   activeDrill?: TrainingDrillSpec | null;
   activeStoryBeat?: BattleStoryBeat | null;
+  activeObjectiveShift?: ObjectiveShiftSpec | null;
   onDismissStoryBeat?: () => void;
   isBossEncounter?: boolean;
   operationType?: OperationType;
@@ -38,6 +40,9 @@ interface BattleGuideBannerProps {
   zonesEnemy?: number;
   zonesTotal?: number;
   flagCarriedBy?: string | null;
+  convoyHp?: number;
+  convoyMaxHp?: number;
+  convoyActive?: boolean;
   enemiesRemaining: number;
   remainingFp?: number;
 }
@@ -103,6 +108,18 @@ const PREBASE_BY_MODE: Record<OperationType, DialogueStep[]> = {
       line: 'Outer edges collapse first on Turn 2. Keep moving inward and shove enemies out of the safe ring!',
     },
   ],
+  ESCORT_CONVOY: [
+    {
+      speaker: 'Sora · Lynx Warden',
+      unitClass: 'LYNX',
+      line: 'Our armored Supply Convoy stages on the western road! Plant Snares and Mines ahead of the bridge to blunt interceptors before launching.',
+    },
+    {
+      speaker: 'Kael · Ailurus Strider',
+      unitClass: 'AILURUS',
+      line: 'You command the Convoy directly—guide it east onto any blue Extract Pad in Column H while clearing blockers!',
+    },
+  ],
 };
 
 const TURN_1_BY_MODE: Record<OperationType, DialogueStep[]> = {
@@ -116,6 +133,11 @@ const TURN_1_BY_MODE: Record<OperationType, DialogueStep[]> = {
       speaker: 'Kael · Ailurus Strider',
       unitClass: 'AILURUS',
       line: 'Look for glowing orange Volatile Pods on the stone—shoot them or slam an enemy into them for a + blast! Each construct also carries a Trap or Pull skill.',
+    },
+    {
+      speaker: 'Sora · Lynx Warden',
+      unitClass: 'LYNX',
+      line: 'Watch the terrain: perch Tarin on High Ground tiles for +1 Attack Range, and lure heavy Cinder beasts into Thickets (2x move cost) to stall them short of our Plinths!',
     },
   ],
   ASSAULT: [
@@ -166,6 +188,18 @@ const TURN_1_BY_MODE: Record<OperationType, DialogueStep[]> = {
       line: 'Push enemies into active red-violet "STORM -2" tiles for instant armor-piercing Storm burns, and grab center Blossom cover early!',
     },
   ],
+  ESCORT_CONVOY: [
+    {
+      speaker: 'Sora · Lynx Warden',
+      unitClass: 'LYNX',
+      line: 'Escort Objective: move the Supply Convoy (Move 2) eastward onto any blue Extraction Pad (Col H) before Turn 5 ends! If the Convoy is destroyed, the run fails.',
+    },
+    {
+      speaker: 'Kael · Ailurus Strider',
+      unitClass: 'AILURUS',
+      line: 'Enemies lock onto the Convoy first—use Brace Convoy for a free Shield +1 HP, and Cargo Ram or Aegis Bash to shove interceptors aside!',
+    },
+  ],
 };
 
 const TURN_2_DIALOGUE: DialogueStep[] = [
@@ -185,6 +219,7 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
   isPrebase,
   activeDrill = null,
   activeStoryBeat = null,
+  activeObjectiveShift = null,
   onDismissStoryBeat,
   isBossEncounter = false,
   operationType = 'DEFENSE',
@@ -201,6 +236,9 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
   zonesEnemy = 0,
   zonesTotal = 3,
   flagCarriedBy = null,
+  convoyHp = 0,
+  convoyMaxHp = 9,
+  convoyActive = false,
   enemiesRemaining,
   remainingFp = 0,
 }) => {
@@ -260,13 +298,15 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
   const showDialogue =
     !activeStoryBeat && steps.length > 0 && !dismissedPhases[phaseKey];
 
-  const objectiveLabel = activeDrill
+  const baseObjectiveLabel = activeDrill
     ? `Drill ${activeDrill.order}/8 (${activeDrill.modelName}): ${activeDrill.tacticalGoal}`
     : isPrebase
     ? operationType === 'ASSAULT'
       ? `Strike Prep: Spend ${remainingFp} Prep Pts on traps & position squad in Columns A–C`
       : operationType === 'CAPTURE_FLAG'
       ? `Heist Prep: Spend ${remainingFp} Prep Pts on escape traps & stage runners in Columns A–C`
+      : operationType === 'ESCORT_CONVOY'
+      ? `Escort Prep: Spend ${remainingFp} Prep Pts on bridge traps & stage defenders around the Convoy`
       : operationType === 'ZONE_CONTROL'
       ? `Relay Prep: Spend ${remainingFp} Prep Pts on choke traps & align lanes in Columns A–C`
       : operationType === 'BATTLE_ROYALE'
@@ -276,11 +316,24 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
     ? `Strike Objective: Destroy all Enemy Relay Beacons before Turn ${totalTurns} ends`
     : operationType === 'CAPTURE_FLAG'
     ? `Heist Objective: Seize the eastern Vault Core & extract to a blue Extract Pad by Turn ${totalTurns}`
+    : operationType === 'ESCORT_CONVOY'
+    ? `Escort Objective: Guide the Supply Convoy onto an East Extract Pad (Col H) before Turn ${totalTurns} ends`
     : operationType === 'ZONE_CONTROL'
     ? `Zone Control: Claim all 3 Zones (A·B·C) at turn end, or hold more zones at Turn ${totalTurns}`
     : operationType === 'BATTLE_ROYALE'
     ? `Battle Royale: Eliminate all rival constructs inside the shrinking Storm Ring`
     : `Battle Objective: Keep ≥1 Sanctuary Plinth alive for ${totalTurns} turns (or defeat all foes)`;
+
+  const objectiveLabel =
+    !isPrebase && activeObjectiveShift
+      ? activeObjectiveShift.kind === 'EMERGENCY_CONVOY_RESCUE'
+        ? `${baseObjectiveLabel} · OR Escort Salvage Convoy to East Extract (Col H)`
+        : activeObjectiveShift.kind === 'CORE_EJECTION_EXTRACT'
+        ? `${baseObjectiveLabel} · OR Extract Ejected Core at West Pads (Col A)`
+        : activeObjectiveShift.kind === 'CONVOY_AMBUSH_REROUTE'
+        ? `${baseObjectiveLabel} (Relief Pad Open at H1)`
+        : baseObjectiveLabel
+      : baseObjectiveLabel;
 
   return (
     <div className="space-y-2.5 mb-3">
@@ -307,6 +360,10 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
             <span className="font-semibold text-[#c2410c]">
               Core: {flagCarriedBy ? `Carried (${flagCarriedBy})` : 'In Vault / Ground'}
             </span>
+          ) : operationType === 'ESCORT_CONVOY' ? (
+            <span className="font-semibold text-[#b45309]">
+              Convoy: {convoyActive ? `${convoyHp}/${convoyMaxHp} HP` : 'Destroyed'}
+            </span>
           ) : operationType === 'ZONE_CONTROL' ? (
             <span className="font-semibold text-[#1d4ed8]">
               Zones: Squad {zonesPlayer} · Foe {zonesEnemy} ({zonesTotal} Total)
@@ -318,6 +375,7 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
           ) : (
             <span>
               Plinths: {shrinesRemaining}/{shrinesTotal} ({shrineHpTotal} HP)
+              {convoyActive ? ` · Convoy ${convoyHp}/${convoyMaxHp} HP` : ''}
             </span>
           )}
           {!isPrebase && (
@@ -332,6 +390,24 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Active Mid-Battle Objective Shift Alert Strip */}
+      {!isPrebase && activeObjectiveShift && (
+        <div className="bg-[#fff7ed] border border-[#f59e0b] rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#b45309] shrink-0" />
+            <span className="font-bold text-[#9a3412] whitespace-nowrap">
+              {activeObjectiveShift.title}
+            </span>
+            <span className="text-slate-700 truncate">
+              — {activeObjectiveShift.announcement}
+            </span>
+          </div>
+          <span className="font-mono text-[11px] font-semibold text-[#b45309] whitespace-nowrap">
+            Active Shift · Turn {activeObjectiveShift.triggerTurn}+
+          </span>
+        </div>
+      )}
 
       {/* Active Sector Mutator & Multi-Turn Weather Shift Bar */}
       {mutatorId && !activeDrill && (() => {
@@ -388,6 +464,8 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
               <span className="text-[11px] font-mono text-[#c2410c] font-semibold">
                 {activeStoryBeat.trigger === 'BOSS_HALF_HP'
                   ? 'Boss Phase Shift'
+                  : activeStoryBeat.trigger === 'OBJECTIVE_SHIFT'
+                  ? 'Mid-Battle Objective Shift'
                   : 'Battle Chronicle'}
               </span>
             </div>
@@ -409,8 +487,8 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
 
       {/* Guided Companion Dialogue for Prebase, Round 1, and Round 2 */}
       {showDialogue && activeStep && (
-        <div className="bg-[#faf6f0] border border-slate-300 rounded-xl p-3 flex items-center gap-3.5 shadow-xs">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg border border-slate-300 bg-white overflow-hidden shrink-0 flex items-center justify-center">
+        <div className="relative mt-2 bg-slate-950/95 border-2 border-slate-500/80 rounded-xl px-4 py-3 flex items-center gap-3.5 shadow-md text-slate-100">
+          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg border-2 border-[#fdba74]/70 bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center">
             {!imgErrors[activeStep.unitClass] ? (
               <img
                 src={UNIT_PORTRAITS[activeStep.unitClass]}
@@ -419,7 +497,7 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
                 onError={() =>
                   setImgErrors((prev) => ({ ...prev, [activeStep.unitClass]: true }))
                 }
-                className="w-full h-full object-contain p-0.5"
+                className="w-full h-full object-cover object-top"
               />
             ) : (
               <UnitSprite unitClass={activeStep.unitClass} className="w-10 h-10" />
@@ -428,14 +506,19 @@ export const BattleGuideBanner: React.FC<BattleGuideBannerProps> = ({
 
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#1b4332]">
+              <span
+                className="inline-block px-3 py-0.5 text-xs font-display font-bold text-white bg-[#c2410c]"
+                style={{
+                  clipPath: 'polygon(0 0, 92% 0, 100% 100%, 0% 100%)',
+                }}
+              >
                 {activeStep.speaker}
               </span>
               <span className="text-[11px] font-mono text-slate-400">
-                Tip {currentIdx + 1}/{steps.length}
+                {currentIdx + 1}/{steps.length}
               </span>
             </div>
-            <p className="text-xs sm:text-sm text-slate-700 leading-snug mt-0.5">
+            <p className="text-xs sm:text-sm text-slate-100 leading-snug mt-1">
               {activeStep.line}
             </p>
           </div>

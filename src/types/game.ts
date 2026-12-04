@@ -16,6 +16,9 @@ export type GameScreenState =
 
 export type CampaignSubView =
   | 'MAP'
+  | 'WILLOWS_END'
+  | 'HEADQUARTERS'
+  | 'DECREES'
   | 'RELATIONS'
   | 'COUNCIL'
   | 'RECON'
@@ -31,7 +34,8 @@ export type OperationType =
   | 'ASSAULT'
   | 'CAPTURE_FLAG'
   | 'ZONE_CONTROL'
-  | 'BATTLE_ROYALE';
+  | 'BATTLE_ROYALE'
+  | 'ESCORT_CONVOY';
 
 export type StrikeDoctrine =
   | 'AMBUSH_MINES'
@@ -41,6 +45,8 @@ export type StrikeDoctrine =
 export type TerrainType =
   | 'PLAIN'
   | 'BLOSSOM'
+  | 'THICKET'
+  | 'HIGH_GROUND'
   | 'MONOLITH'
   | 'CONDUIT'
   | 'SHRINE'
@@ -145,6 +151,7 @@ export interface Unit {
   rooted?: boolean;
   isWild?: boolean;
   isPrize?: boolean;
+  isConvoy?: boolean;
   isBoss?: boolean;
   bossId?: BossId;
   bossTitle?: string;
@@ -217,7 +224,7 @@ export interface CombatEvent {
   tone: 'neutral' | 'player' | 'enemy' | 'objective';
 }
 
-export type BattleStoryTrigger = 'TURN_1' | 'TURN_2' | 'BOSS_HALF_HP' | 'VICTORY';
+export type BattleStoryTrigger = 'TURN_1' | 'TURN_2' | 'BOSS_HALF_HP' | 'OBJECTIVE_SHIFT' | 'VICTORY';
 
 export interface BattleStoryBeat {
   id: string;
@@ -244,6 +251,28 @@ export interface WaveSpawn {
   spawns: WaveSpawnItem[];
 }
 
+export type ObjectiveShiftKind =
+  | 'EMERGENCY_CONVOY_RESCUE'
+  | 'CORE_EJECTION_EXTRACT'
+  | 'CONVOY_AMBUSH_REROUTE'
+  | 'ZONE_SURGE_ESCALATION';
+
+export interface ObjectiveShiftSpec {
+  id: string;
+  triggerTurn: number;
+  kind: ObjectiveShiftKind;
+  title: string;
+  announcement: string;
+  speakerName: string;
+  roleLabel: string;
+  portraitType: BattleStoryBeat['portraitType'];
+  nextOperationType?: OperationType;
+  spawnConvoyAt?: GridCoord;
+  openExtractCoords?: GridCoord[];
+  dropFlagAt?: GridCoord;
+  extraSpawns?: WaveSpawnItem[];
+}
+
 export interface MissionConfig {
   id: string;
   sectorCode: string;
@@ -261,6 +290,8 @@ export interface MissionConfig {
     x: number;
     y: number;
   }>;
+  escortConvoySpawn?: GridCoord;
+  objectiveShift?: ObjectiveShiftSpec;
   initialEnemies: WaveSpawnItem[];
   reinforcements: WaveSpawn[];
   clanId?: ClanId;
@@ -384,6 +415,7 @@ export interface CouncilFront {
   bossId?: BossId;
   bossTitle?: string;
   bossRewardSummary?: string;
+  hasObjectiveShift?: boolean;
 }
 
 // --- Kennel, Bond & Breeding ---
@@ -561,4 +593,306 @@ export interface TrainingDrillSpec {
   mission: MissionConfig;
 }
 
+// --- Reigns-Style Basin Stewardship & Narrative Dilemma Engine ---
+export type BasinPillarId = 'bloom' | 'folk' | 'vanguard' | 'stores';
 
+export type BasinPillars = Record<BasinPillarId, number>;
+
+export type DilemmaSpeakerKey =
+  | 'KAEL'
+  | 'SORA'
+  | 'TARIN'
+  | 'VAEL'
+  | 'BRAM'
+  | 'NYX'
+  | 'LYRA'
+  | 'VEYRA'
+  | 'ORIN'
+  | 'LIORA'
+  | 'MAREN'
+  | 'ENVOY'
+  | BossId;
+
+export interface DilemmaOutcomeEffects {
+  pillars: Partial<BasinPillars>;
+  sunpetalsDelta?: number;
+  shardsDelta?: number;
+  grudgeDelta?: { clanId: ClanId; amount: number };
+  favorDelta?: { clanId: ClanId; amount: number };
+  garrisonDelta?: number;
+  threatDelta?: number;
+  setFlag?: string;
+  clearFlag?: string;
+}
+
+export interface DilemmaChoiceSpec {
+  id: string;
+  label: string;
+  shortPrompt: string;
+  requiresSunpetals?: number;
+  requiresShards?: number;
+  effects: DilemmaOutcomeEffects;
+  outcomeText: string;
+}
+
+export interface DilemmaCardSpec {
+  id: string;
+  arcTitle: string;
+  minSeason?: number;
+  maxSeason?: number;
+  requiredFlags?: string[];
+  excludedFlags?: string[];
+  minPillar?: Partial<BasinPillars>;
+  maxPillar?: Partial<BasinPillars>;
+  minGrudgeClan?: { clanId: ClanId; amount: number };
+  characterName: string;
+  roleLabel: string;
+  speakerKey: DilemmaSpeakerKey;
+  clanId: ClanId;
+  prompt: string;
+  leftChoice: DilemmaChoiceSpec;
+  rightChoice: DilemmaChoiceSpec;
+}
+
+export interface PillarCrisisSpec {
+  id: string;
+  pillar: BasinPillarId;
+  direction: 'LOW' | 'HIGH';
+  title: string;
+  characterName: string;
+  roleLabel: string;
+  speakerKey: DilemmaSpeakerKey;
+  clanId: ClanId;
+  prompt: string;
+  leftChoice: DilemmaChoiceSpec;
+  rightChoice: DilemmaChoiceSpec;
+}
+
+export interface DecreeLogEntry {
+  id: string;
+  season: number;
+  cardId: string;
+  arcTitle: string;
+  characterName: string;
+  choiceLabel: string;
+  outcomeText: string;
+  isCrisis?: boolean;
+}
+
+// --- Hidden-Cause Diagnosis, Protect/Target/Shock & 5-Chapter Quest Spine ---
+export type ProblemCause =
+  | 'theft'
+  | 'sabotage'
+  | 'equipment'
+  | 'staffing'
+  | 'demand'
+  | 'supplier';
+
+export type ProblemMode = 'PROTECT' | 'TARGET' | 'SHOCK';
+
+export type LedgerCategory = 'STOCK' | 'UPTIME' | 'ORDERS' | 'CREW';
+
+export interface LedgerRow {
+  label: string;
+  metricA: string;
+  metricB: string;
+  flag?: 'NORMAL' | 'ANOMALY';
+}
+
+export interface LedgerTabSpec {
+  id: string;
+  category: LedgerCategory;
+  title: string;
+  summaryNote: string;
+  columns: [string, string, string];
+  rows: LedgerRow[];
+}
+
+export interface FixOptionSpec {
+  id: string;
+  cause: ProblemCause;
+  label: string;
+  description: string;
+  sunpetalCost?: number;
+}
+
+export interface QuestCauseVariant {
+  cause: ProblemCause;
+  ledgers: LedgerTabSpec[];
+  correctOutcome: string;
+  wrongOutcome: string;
+}
+
+export interface CarryoverStores {
+  reserve: number;
+  contacts: string[];
+  intel: number;
+  standing: number;
+}
+
+export type TrackedModelId =
+  | 'SYSTEMS_THINKING'
+  | 'FIRST_PRINCIPLES'
+  | 'ROOT_CAUSE_AUDIT'
+  | 'MODE_CLASSIFICATION'
+  | 'EVIDENCE_FIRST'
+  | 'SECOND_ORDER_RISK'
+  | 'MARGIN_OF_SAFETY';
+
+export type ModelUsageTier = 'UNSEEN' | 'SEEN' | 'USED' | 'USED_UNDER_PRESSURE';
+
+export interface DiagnosisQuestSpec {
+  id: string;
+  chapter: 1 | 2 | 3 | 4 | 5;
+  kind: 'MAIN' | 'SIDE';
+  title: string;
+  symptom: string;
+  plainBrief: string;
+  doneWhen: string;
+  advisorKey: DilemmaSpeakerKey;
+  advisorName: string;
+  advisorRole: string;
+  clanId: ClanId;
+  mode: ProblemMode;
+  modeHintGiven: boolean;
+  testedModel: TrackedModelId;
+  reinforcedModels?: TrackedModelId[];
+  baseInspections: number;
+  variants: QuestCauseVariant[];
+  fixes: FixOptionSpec[];
+  storesPaid: Array<'reserve' | 'influence' | 'intel' | 'standing'>;
+  rewards: {
+    reserveDelta?: number;
+    sunpetalsDelta?: number;
+    shardsDelta?: number;
+    unlockContact?: string;
+    intelDelta?: number;
+    standingDelta?: number;
+    setDelayedFlag?: string;
+  };
+}
+
+export interface ChapterEndReignsSpec {
+  id: string;
+  chapter: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  requiresDelayedFlag?: string;
+  advisorKey: DilemmaSpeakerKey;
+  advisorName: string;
+  advisorRole: string;
+  clanId: ClanId;
+  delayedOriginLabel?: string;
+  prompt: string;
+  leftChoice: DilemmaChoiceSpec;
+  rightChoice: DilemmaChoiceSpec;
+}
+
+export interface ChapterSpec {
+  chapter: 1 | 2 | 3 | 4 | 5;
+  title: string;
+  subtitle: string;
+  recommendedSeason: number;
+  openingBrief: string;
+  primaryModelId: TrackedModelId;
+  primaryModelLabel: string;
+  primaryModelQuestion: string;
+  reinforcedModelIds: TrackedModelId[];
+  signatureBattleLabel: string;
+  constructUnlockLabel: string;
+}
+
+export interface WrongFixCarryoverPenalty {
+  id: string;
+  fromChapter: number;
+  questTitle: string;
+  wrongCause: ProblemCause;
+  trueCause: ProblemCause;
+  penaltySummary: string;
+  sunpetalDrain: number;
+}
+
+export interface QuestChoiceLogEntry {
+  id: string;
+  chapter: number;
+  questTitle: string;
+  advisorName: string;
+  actionSummary: string;
+  consequenceText: string;
+  tone: 'success' | 'warning' | 'neutral';
+}
+
+// --- Willow's End Settlement Economy & Story-Gated Map Lore ---
+export interface SettlementPeriodRecord {
+  period: string;
+  grainNet: number;
+  grainStock: number;
+  resonanceNet: number;
+  resonanceCharge: number;
+  amberProduced: number;
+}
+
+export type Chapter1LessonId =
+  | 'SYSTEMS_STOCK_FLOW'
+  | 'MODE_PROTECT_TARGET_SHOCK'
+  | 'OPPORTUNITY_COST_ALLOCATION';
+
+export interface SettlementSupplyState {
+  grain: number;
+  granaryHarvest: number;
+  granaryLoss: number;
+  granaryDemand: number;
+  resonance: number;
+  conduitGenerated: number;
+  conduitLoss: number;
+  conduitDemand: number;
+  amberStock: number;
+  villagerHappiness: number;
+  totalHands: number;
+  assignedHands: number;
+  injuredHands: number;
+  completedCommandIds: string[];
+  caravanContractsDone: string[];
+  chapter1LessonsUnlocked: Chapter1LessonId[];
+  history6Periods: SettlementPeriodRecord[];
+}
+
+export interface TerritoryStoryChoice {
+  id: string;
+  label: string;
+  stanceTag: string;
+  replyLine: string;
+  rewardNote: string;
+  grainDelta?: number;
+  resonanceDelta?: number;
+  amberDelta?: number;
+  happinessDelta?: number;
+  sunpetalsDelta?: number;
+  shardsDelta?: number;
+  favorDelta?: number;
+  grudgeDelta?: number;
+  setsFlag?: string;
+}
+
+export interface TerritoryStorySpec {
+  territoryId: string;
+  placeTitle: string;
+  heritageRole: string;
+  villagerStake: string;
+  speakerName: string;
+  speakerRole: string;
+  speakerClan: ClanId;
+  portraitKey: DilemmaSpeakerKey;
+  requestTitle: string;
+  requestBrief: string;
+  dialogueLines: Array<{
+    speaker: string;
+    role: string;
+    text: string;
+  }>;
+  choices: TerritoryStoryChoice[];
+  missionBriefing: {
+    objective: string;
+    lossCondition: string;
+    strategicNote: string;
+  };
+}

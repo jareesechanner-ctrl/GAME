@@ -7,7 +7,6 @@ import {
   HeartHandshake,
   Lock,
   RotateCcw,
-  Scale,
   Shield,
   Sparkles,
   Swords,
@@ -15,16 +14,65 @@ import {
   Wind,
 } from 'lucide-react';
 import {
+  BasinPillars,
   CampaignSubView,
+  CarryoverStores,
   ClanId,
+  CompanionRecord,
   CouncilFront,
+  DecreeLogEntry,
   DefenseHistoryEntry,
+  DiagnosisQuestSpec,
+  DilemmaChoiceSpec,
+  FixOptionSpec,
   HearthEncounterSpec,
+  ModelUsageTier,
+  PillarCrisisSpec,
+  ProblemMode,
+  QuestChoiceLogEntry,
   ReconState,
+  SettlementSupplyState,
   StrikeDoctrine,
   TerritoryNode,
+  TerritoryStoryChoice,
+  TrackedModelId,
+  WrongFixCarryoverPenalty,
 } from '../types/game';
+import {
+  PILLAR_META,
+  PILLAR_ORDER,
+  resolveDilemmaSpeakerPortrait,
+} from '../data/dilemmas';
+import {
+  CHAPTERS,
+  INITIAL_CARRYOVER_STORES,
+  INITIAL_MODEL_MASTERY,
+  QUEST_DECK,
+} from '../data/quests';
+import {
+  Chapter1CommandOptionSpec,
+  ClanTradePartnerSpec,
+  INITIAL_SETTLEMENT_STATE,
+} from '../data/settlement';
+import { TERRITORY_STORIES } from '../data/territoryStories';
+import { HearthDecreesView } from './HearthDecreesView';
+import { CampaignStatusBar } from './CampaignStatusBar';
+import { WillowsEndCampView } from './WillowsEndCampView';
+import { ChapterOneHQView, HQSectionTab } from './ChapterOneHQView';
+import {
+  ActOneDialogueScene,
+  DialogueStartTarget,
+  PrologueChoiceOutcome,
+} from './ActOneDialogueScene';
+import { ActOneTutorialGuide } from './ActOneTutorialGuide';
 import { CLAN_PROFILES, getHollowCourtAdaptation } from '../data/clans';
+import {
+  CLAN_MILESTONE_ORDER,
+  ClanMilestoneTradeOffer,
+  getClanAggressionVisual,
+  getClanMilestoneMeta,
+  getClanMilestoneTradeOffer,
+} from '../data/clanRelations';
 import { ACT_STORY_EVENTS } from '../data/campaign';
 import { SECTOR_MUTATORS, resolveTerritoryMutatorId } from '../data/mutators';
 import {
@@ -53,10 +101,27 @@ interface CampaignMapProps {
   drillsCompletedCount?: number;
   kennelCount?: number;
   activeSeasonEncounter?: HearthEncounterSpec | null;
+  pillars?: BasinPillars;
+  storyFlags?: string[];
+  decreeLog?: DecreeLogEntry[];
+  activePillarCrisis?: PillarCrisisSpec | null;
+  currentChapter?: 1 | 2 | 3 | 4 | 5;
+  questSeed?: number;
+  carryoverStores?: CarryoverStores;
+  completedQuestIds?: string[];
+  completedChapterReignsIds?: string[];
+  wrongFixPenalties?: WrongFixCarryoverPenalty[];
+  modelMastery?: Record<TrackedModelId, ModelUsageTier>;
+  questLog?: QuestChoiceLogEntry[];
+  kennel?: CompanionRecord[];
+  deployedIds?: string[];
+  settlement?: SettlementSupplyState;
+  resolvedTerritoryRequests?: Record<string, string>;
   lastSpoilsReport: {
     gainedSunpetals: number;
     gainedShards: number;
     bossRewardNote?: string;
+    pillarNotes?: string[];
     territoryResolutions: Array<{
       territoryName: string;
       garrison: number;
@@ -69,9 +134,38 @@ interface CampaignMapProps {
   onOpenBaseCamp: (tab?: 'DRILLS' | 'CHRONICLE') => void;
   onResetCampaign?: () => void;
   onOpenKennel: () => void;
+  onOpenDecrees?: () => void;
+  onNavigateSubView?: (view: CampaignSubView) => void;
+  onExecuteCommand?: (option: Chapter1CommandOptionSpec) => void;
+  onExecuteTrade?: (partner: ClanTradePartnerSpec) => void;
+  onAnswerTerritoryRequest?: (territoryId: string, choice: TerritoryStoryChoice) => void;
+  onCommitDiagnosis?: (payload: {
+    quest: DiagnosisQuestSpec;
+    trueCause: FixOptionSpec['cause'];
+    chosenFix: FixOptionSpec;
+    chosenMode: ProblemMode;
+    inspectedCount: number;
+    correctOutcomeText: string;
+    wrongOutcomeText: string;
+  }) => void;
+  onSpendShardAudit?: () => void;
+  onResolveChapterReigns?: (
+    choice: DilemmaChoiceSpec,
+    meta: {
+      id: string;
+      title: string;
+      characterName: string;
+      isCrisis: boolean;
+      chapter: number;
+    }
+  ) => void;
+  onAdvanceChapter?: () => void;
   onOpenRelations?: () => void;
   onBackToMap?: () => void;
   onGiftShards?: (clanId: ClanId, shardAmount: 2 | 4) => void;
+  onExecuteMilestoneTrade?: (offer: ClanMilestoneTradeOffer) => void;
+  onApplyPrologueOutcome?: (outcome: PrologueChoiceOutcome) => void;
+  onCompletePrologue?: (targetView: DialogueStartTarget) => void;
   onOpenCouncil: () => void;
   onOpenEncounter?: () => void;
   onPlanAttack: (territory: TerritoryNode) => void;
@@ -96,86 +190,6 @@ const ALLIED_CLAN_IDS: ClanId[] = [
   'SUNKEN_LANTERNS',
   'DRIFT_WEAVERS',
 ];
-
-function getClanStandingMeta(
-  grudgeVal: number,
-  favorVal: number,
-  isAllied: boolean
-): {
-  tierLabel: string;
-  toneClass: string;
-  netThreatMod: number;
-  summaryText: string;
-} {
-  if (isAllied) {
-    if (favorVal >= 60) {
-      return {
-        tierLabel: 'Sworn Pact',
-        toneClass: 'text-[#1b4332]',
-        netThreatMod: -Math.min(2, Math.floor(favorVal / 25)),
-        summaryText: 'Deep alliance; generous Shard gifts reinforce borders.',
-      };
-    }
-    if (favorVal >= 30) {
-      return {
-        tierLabel: 'Trusted Ally',
-        toneClass: 'text-[#0d9488]',
-        netThreatMod: -1,
-        summaryText: 'Steadfast Basin friend supplying Hearth recruits and stone.',
-      };
-    }
-    return {
-      tierLabel: 'Cordial Pact',
-      toneClass: 'text-[#3b7197]',
-      netThreatMod: 0,
-      summaryText: 'Friendly guild open to mutual aid and border support.',
-    };
-  }
-
-  const grudgePenalty = Math.floor(grudgeVal / 25);
-  const favorRelief = Math.min(2, Math.floor(favorVal / 25));
-  const netThreatMod = grudgePenalty - favorRelief;
-  const netScore = favorVal - grudgeVal;
-
-  if (netScore <= -50) {
-    return {
-      tierLabel: 'Blood Feud',
-      toneClass: 'text-[#b91c1c]',
-      netThreatMod,
-      summaryText: 'High hostility amplifies raid intensity (+Threat on fronts).',
-    };
-  }
-  if (netScore <= -20) {
-    return {
-      tierLabel: 'Hostile',
-      toneClass: 'text-[#ea580c]',
-      netThreatMod,
-      summaryText: 'Elevated tension along borders; Shard offerings ease raids.',
-    };
-  }
-  if (netScore < 15) {
-    return {
-      tierLabel: 'Wary',
-      toneClass: 'text-slate-700',
-      netThreatMod,
-      summaryText: 'Guarded standoff with no extra aggression penalty.',
-    };
-  }
-  if (netScore < 40) {
-    return {
-      tierLabel: 'Cordial',
-      toneClass: 'text-[#0d9488]',
-      netThreatMod,
-      summaryText: 'Diplomatic goodwill softens border raids (-Threat relief).',
-    };
-  }
-  return {
-    tierLabel: 'Truce Pact',
-    toneClass: 'text-[#1b4332]',
-    netThreatMod,
-    summaryText: 'Strong goodwill actively dampens aggression across claimed sectors.',
-  };
-}
 
 export const CampaignMap: React.FC<CampaignMapProps> = ({
   season,
@@ -202,15 +216,43 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
   drillsCompletedCount = 0,
   kennelCount = 3,
   activeSeasonEncounter = null,
+  pillars = { bloom: 50, folk: 50, vanguard: 50, stores: 50 },
+  storyFlags = [],
+  decreeLog = [],
+  activePillarCrisis = null,
+  currentChapter = 1,
+  questSeed = 2026,
+  carryoverStores = INITIAL_CARRYOVER_STORES,
+  completedQuestIds = [],
+  completedChapterReignsIds = [],
+  wrongFixPenalties = [],
+  modelMastery = INITIAL_MODEL_MASTERY,
+  questLog = [],
+  kennel = [],
+  deployedIds = [],
+  settlement = INITIAL_SETTLEMENT_STATE,
+  resolvedTerritoryRequests = {},
   lastSpoilsReport,
   finalChoice,
   onReturnTitle,
   onOpenBaseCamp,
   onResetCampaign,
   onOpenKennel,
+  onOpenDecrees,
+  onNavigateSubView,
+  onExecuteCommand,
+  onExecuteTrade,
+  onAnswerTerritoryRequest,
+  onCommitDiagnosis,
+  onSpendShardAudit,
+  onResolveChapterReigns,
+  onAdvanceChapter,
   onOpenRelations,
   onBackToMap,
   onGiftShards,
+  onExecuteMilestoneTrade,
+  onApplyPrologueOutcome,
+  onCompletePrologue,
   onOpenCouncil,
   onOpenEncounter,
   onPlanAttack,
@@ -225,6 +267,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
   const [focusedTerritoryId, setFocusedTerritoryId] = useState<string>(
     territories[0]?.id ?? ''
   );
+  const [hqInitialTab, setHqInitialTab] = useState<HQSectionTab>('DIAGNOSTICS');
+  const [prologueReplayOpen, setPrologueReplayOpen] = useState<boolean>(false);
   const [mapImgError, setMapImgError] = useState(false);
   const [portraitErrors, setPortraitErrors] = useState<Record<string, boolean>>({});
   const [giftFeedback, setGiftFeedback] = useState<{
@@ -233,10 +277,26 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
   } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
+  const showOpeningDialogue =
+    prologueReplayOpen ||
+    (season === 1 &&
+      !storyFlags.includes('act1_prologue_done') &&
+      (subView === 'WILLOWS_END' || subView === 'MAP' || subView === 'HEADQUARTERS'));
+
   const act: 1 | 2 | 3 = season <= 4 ? 1 : season <= 8 ? 2 : 3;
   const actStory = ACT_STORY_EVENTS[act];
   const focusedTerritory =
     territories.find((t) => t.id === focusedTerritoryId) ?? territories[0];
+  const focusedStory = focusedTerritory
+    ? TERRITORY_STORIES[focusedTerritory.id] ?? null
+    : null;
+  const focusedResolvedChoiceId = focusedTerritory
+    ? resolvedTerritoryRequests[focusedTerritory.id]
+    : undefined;
+  const focusedResolvedChoice =
+    focusedStory && focusedResolvedChoiceId
+      ? focusedStory.choices.find((c) => c.id === focusedResolvedChoiceId) ?? null
+      : null;
   const focusedMutator = focusedTerritory
     ? SECTOR_MUTATORS[resolveTerritoryMutatorId(focusedTerritory)]
     : null;
@@ -249,6 +309,17 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
       })()
     : null;
   const ownedCount = territories.filter((t) => t.status === 'OWNED').length;
+  const activeChapterMeta =
+    CHAPTERS.find((c) => c.chapter === currentChapter) ?? CHAPTERS[0];
+  const currentChapterQuests = QUEST_DECK.filter((q) => q.chapter === currentChapter);
+  const currentMainQuest =
+    currentChapterQuests.find((q) => q.kind === 'MAIN') ?? currentChapterQuests[0];
+  const currentMainQuestDone = currentMainQuest
+    ? completedQuestIds.includes(currentMainQuest.id)
+    : false;
+  const chapterQuestsDoneCount = currentChapterQuests.filter((q) =>
+    completedQuestIds.includes(q.id)
+  ).length;
 
   return (
     <div className="min-h-screen bg-[#f5efe6] text-slate-900 flex flex-col">
@@ -326,21 +397,11 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
             >
               Kennel &amp; Hearth ({kennelCount}/9)
             </button>
-            {onOpenRelations && (subView === 'MAP' || subView === 'RELATIONS') && (
-              <button
-                type="button"
-                onClick={() => (subView === 'RELATIONS' ? onBackToMap?.() : onOpenRelations())}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  subView === 'RELATIONS'
-                    ? 'bg-[#1b4332] text-white border-[#1b4332]'
-                    : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-50'
-                }`}
-              >
-                <Scale className="w-3.5 h-3.5 shrink-0" />
-                <span>{subView === 'RELATIONS' ? 'Basin Map' : 'Clan Relations'}</span>
-              </button>
-            )}
-            {(subView === 'MAP' || subView === 'RELATIONS') && (
+            {(subView === 'MAP' ||
+              subView === 'WILLOWS_END' ||
+              subView === 'HEADQUARTERS' ||
+              subView === 'RELATIONS' ||
+              subView === 'DECREES') && (
               <button
                 type="button"
                 onClick={onOpenCouncil}
@@ -354,87 +415,234 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-6 py-6 space-y-6">
-        {/* Act Story Strip */}
-        <section className="bg-white border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs font-mono text-[#1b4332] font-semibold">
-                {actStory.title}
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenBaseCamp('CHRONICLE')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#3b7197] hover:underline cursor-pointer whitespace-nowrap"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Read Story Chronicle</span>
-              </button>
-            </div>
-            <p className="text-sm text-slate-700 mt-1 leading-relaxed">
-              {actStory.body}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => (subView === 'RELATIONS' ? onBackToMap?.() : onOpenRelations?.())}
-            title="Inspect Clan Relations & Gift Shards"
-            className="flex flex-wrap items-center gap-4 shrink-0 text-xs font-mono tabular-nums text-slate-600 border-t sm:border-t-0 sm:border-l border-slate-200 pt-3 sm:pt-0 sm:pl-4 hover:text-slate-900 cursor-pointer text-left"
-          >
-            {(['CINDER_PACK', 'PRISM_AERIE', 'STONEHIDE_BASTION'] as ClanId[]).map(
-              (cid) => (
-                <div key={cid} className="flex items-center gap-1.5">
-                  <ClanEmblem clanId={cid} className="w-5 h-5" />
-                  <span>
-                    G{grudge[cid] ?? 0} / F{clanFavor[cid] ?? 0}
-                  </span>
-                </div>
-              )
-            )}
-            <span className="font-sans font-semibold text-[#3b7197] underline-offset-2 hover:underline whitespace-nowrap">
-              {subView === 'RELATIONS' ? 'View Basin Map' : 'Clan Relations →'}
-            </span>
-          </button>
-        </section>
+        {/* Persistent Campaign Status Bar (Resources, Village Happiness, Faction Standing, Roster Readiness, Navigation) */}
+        {(subView === 'MAP' ||
+          subView === 'WILLOWS_END' ||
+          subView === 'HEADQUARTERS' ||
+          subView === 'RELATIONS' ||
+          subView === 'DECREES') &&
+          onNavigateSubView && (
+            <CampaignStatusBar
+              season={season}
+              currentChapter={currentChapter}
+              subView={subView}
+              sunpetals={sunpetals}
+              shards={shards}
+              settlement={settlement}
+              grudge={grudge}
+              clanFavor={clanFavor}
+              kennel={kennel}
+              deployedCount={deployedIds.length}
+              hasCrisis={Boolean(activePillarCrisis)}
+              onNavigate={onNavigateSubView}
+            />
+          )}
 
-        {(subView === 'MAP' || subView === 'RELATIONS') && onOpenRelations && onBackToMap && (
-          <div
-            className="inline-flex items-center p-1 bg-slate-200/80 rounded-lg"
-            role="tablist"
-            aria-label="Campaign view mode"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subView === 'MAP'}
-              onClick={onBackToMap}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subView === 'MAP'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Basin Territory Map (12 Sanctuaries)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subView === 'RELATIONS'}
-              onClick={onOpenRelations}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                subView === 'RELATIONS'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Scale className="w-3.5 h-3.5 shrink-0 text-[#ea580c]" />
-              <span>Clan Relations &amp; Shard Diplomacy</span>
-            </button>
-          </div>
+        {/* Act I Opening Visual-Novel Dialogue Briefing */}
+        {showOpeningDialogue && (
+          <ActOneDialogueScene
+            onApplyOutcome={onApplyPrologueOutcome}
+            onComplete={(targetView) => {
+              setPrologueReplayOpen(false);
+              if (targetView === 'HEADQUARTERS') {
+                setHqInitialTab('DIAGNOSTICS');
+              }
+              onCompletePrologue?.(targetView);
+            }}
+          />
         )}
 
+        {/* Act I Guided Onboarding Checklist & Replay Trigger */}
+        {!showOpeningDialogue &&
+          season <= 4 &&
+          (subView === 'MAP' ||
+            subView === 'WILLOWS_END' ||
+            subView === 'HEADQUARTERS' ||
+            subView === 'RELATIONS' ||
+            subView === 'DECREES') &&
+          onNavigateSubView && (
+            <ActOneTutorialGuide
+              season={season}
+              subView={subView}
+              settlement={settlement}
+              completedQuestIds={completedQuestIds}
+              onOpenHQ={(tab = 'DIAGNOSTICS') => {
+                setHqInitialTab(tab);
+                onNavigateSubView('HEADQUARTERS');
+              }}
+              onNavigate={onNavigateSubView}
+              onOpenCouncil={onOpenCouncil}
+              onReplayDialogue={() => setPrologueReplayOpen(true)}
+            />
+          )}
+
+        {/* Act Story Strip */}
+        {!showOpeningDialogue && (
+          <section className="bg-white border border-slate-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-mono text-[#1b4332] font-semibold">
+                  {actStory.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenBaseCamp('CHRONICLE')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#3b7197] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Read Story Chronicle</span>
+                </button>
+              </div>
+              <p className="text-sm text-slate-700 mt-1 leading-relaxed">
+                {actStory.body}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 shrink-0 text-xs font-mono tabular-nums text-slate-600 border-t sm:border-t-0 sm:border-l border-slate-200 pt-3 sm:pt-0 sm:pl-4">
+              {PILLAR_ORDER.map((pid) => {
+                const val = pillars[pid] ?? 50;
+                const danger = val <= 15 || val >= 85;
+                return (
+                  <button
+                    key={pid}
+                    type="button"
+                    onClick={() => onOpenDecrees?.()}
+                    className={`cursor-pointer hover:underline ${
+                      danger ? 'text-[#b91c1c] font-bold' : 'text-slate-700'
+                    }`}
+                  >
+                    {PILLAR_META[pid].label}: {val}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* SUBVIEW: WILLOW'S END INTERACTIVE VILLAGE BASE MAP */}
+        {!showOpeningDialogue && subView === 'WILLOWS_END' && onNavigateSubView && (
+          <WillowsEndCampView
+            season={season}
+            sunpetals={sunpetals}
+            shards={shards}
+            settlement={settlement}
+            territories={territories}
+            kennel={kennel}
+            deployedIds={deployedIds}
+            onOpenHQ={(tab = 'DIAGNOSTICS') => {
+              setHqInitialTab(tab);
+              onNavigateSubView('HEADQUARTERS');
+            }}
+            onOpenKennel={onOpenKennel}
+            onOpenBasinMap={() => onNavigateSubView('MAP')}
+          />
+        )}
+
+        {/* SUBVIEW: CHAPTER 1 HEADQUARTERS (FAILING SETTLEMENT, 6-PERIOD CHART, FIRST COMMAND, RAID BRIEFING) */}
+        {!showOpeningDialogue &&
+          subView === 'HEADQUARTERS' &&
+          onNavigateSubView &&
+          onExecuteCommand &&
+          onExecuteTrade && (
+            <ChapterOneHQView
+              key={hqInitialTab}
+              season={season}
+              sunpetals={sunpetals}
+              shards={shards}
+              settlement={settlement}
+              territories={territories}
+              clanFavor={clanFavor}
+              kennel={kennel}
+              deployedIds={deployedIds}
+              initialTab={hqInitialTab}
+              onExecuteCommand={onExecuteCommand}
+              onExecuteTrade={onExecuteTrade}
+              onOpenBasinMap={(focusTid) => {
+                if (focusTid) setFocusedTerritoryId(focusTid);
+                onNavigateSubView('MAP');
+              }}
+              onOpenWillowsEnd={() => onNavigateSubView('WILLOWS_END')}
+              onOpenRaidPrep={(tid) => {
+                const target = territories.find((t) => t.id === tid);
+                if (target) onPlanAttack(target);
+              }}
+              resolvedTerritoryRequests={resolvedTerritoryRequests}
+            />
+          )}
+
+        {/* SUBVIEW 1A: ONE-SCREEN CHAPTER QUEST DESK & REIGNS CHAPTER-END CARD */}
+        {!showOpeningDialogue &&
+          subView === 'DECREES' &&
+          onCommitDiagnosis &&
+          onSpendShardAudit &&
+          onResolveChapterReigns &&
+          onAdvanceChapter && (
+            <HearthDecreesView
+              season={season}
+              sunpetals={sunpetals}
+              shards={shards}
+              pillars={pillars}
+              storyFlags={storyFlags}
+              decreeLog={decreeLog}
+              activeCrisis={activePillarCrisis}
+              currentChapter={currentChapter}
+              questSeed={questSeed}
+              carryoverStores={carryoverStores}
+              completedQuestIds={completedQuestIds}
+              completedChapterReignsIds={completedChapterReignsIds}
+              wrongFixPenalties={wrongFixPenalties}
+              modelMastery={modelMastery}
+              questLog={questLog}
+              onCommitDiagnosis={onCommitDiagnosis}
+              onSpendShardAudit={onSpendShardAudit}
+              onResolveChapterReigns={onResolveChapterReigns}
+              onAdvanceChapter={onAdvanceChapter}
+              onReturnMap={() => onBackToMap?.()}
+              onOpenCouncil={onOpenCouncil}
+            />
+          )}
+
         {/* SUBVIEW 1: 12-TERRITORY BASIN MAP */}
-        {subView === 'MAP' && (
+        {!showOpeningDialogue && subView === 'MAP' && (
           <>
+            {(activePillarCrisis || !currentMainQuestDone) && onOpenDecrees && (
+              <section
+                className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                  activePillarCrisis
+                    ? 'bg-[#fef2f2] border-[#fca5a5]'
+                    : 'bg-[#f0fdf4] border-[#bbf7d0]'
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div
+                    className={`text-xs font-mono font-semibold ${
+                      activePillarCrisis ? 'text-[#b91c1c]' : 'text-[#1b4332]'
+                    }`}
+                  >
+                    {activePillarCrisis
+                      ? `Urgent Basin Crisis · ${activePillarCrisis.title}`
+                      : `${activeChapterMeta.title} · Main Quest Pending (${chapterQuestsDoneCount}/${currentChapterQuests.length})`}
+                  </div>
+                  <p className="text-sm text-slate-800">
+                    {activePillarCrisis
+                      ? activePillarCrisis.prompt
+                      : currentMainQuest
+                      ? `${currentMainQuest.advisorName} (${currentMainQuest.title}): “${currentMainQuest.symptom}”`
+                      : activeChapterMeta.openingBrief}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenDecrees}
+                  className={`px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activePillarCrisis
+                      ? 'bg-[#b91c1c] hover:bg-[#991b1b]'
+                      : 'bg-[#1b4332] hover:bg-[#143326]'
+                  }`}
+                >
+                  {activePillarCrisis ? 'Resolve Crisis' : 'Open Quest Desk'}
+                </button>
+              </section>
+            )}
             {activeSeasonEncounter && onOpenEncounter && (
               <section className="bg-[#fffbeb] border border-[#f59e0b] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -479,14 +687,48 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 bg-white border border-slate-300 rounded-xl p-4">
-              <div className="flex items-center justify-between mb-3">
+            <div className="lg:col-span-8 bg-white border border-slate-300 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-lg font-bold text-slate-900">
                   Basin Territory Map (12 Sanctuaries)
                 </h2>
                 <span className="text-xs font-mono text-slate-500">
-                  Click any node to inspect Garrison vs. Threat
+                  Contested auras reflect clan Grudge intensity · Click any node
                 </span>
+              </div>
+
+              {/* Conflict Intensity Legend */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#faf6f0] border border-slate-200 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3 text-slate-700">
+                  <span className="font-mono font-semibold text-slate-500">
+                    Conflict Intensity:
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#0f766e]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#0d9488]" />
+                    Calm (0–19)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#b45309]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#d97706]" />
+                    Restless (20–39)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#c2410c]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#ea580c]" />
+                    Volatile (40–64)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#991b1b]">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#b91c1c]" />
+                    Frenzied (65+)
+                  </span>
+                </div>
+                {onOpenRelations && (
+                  <button
+                    type="button"
+                    onClick={onOpenRelations}
+                    className="font-semibold text-[#3b7197] hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Ease Grudge in Clan Relations →
+                  </button>
+                )}
               </div>
 
               {/* Stylized Basin Map */}
@@ -525,47 +767,87 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
 
                 {territories.map((node) => {
                   const isFocused = node.id === focusedTerritory?.id;
+                  const nodeGrudge = grudge[node.clanId] ?? 0;
+                  const aggression = getClanAggressionVisual(nodeGrudge);
+                  const isContested = node.status !== 'OWNED';
                   const statusColor =
                     node.status === 'OWNED'
                       ? 'border-[#1b4332] bg-[#f0fdf4]'
-                      : node.status === 'THREATENED'
-                      ? 'border-[#ea580c] bg-[#fff7ed]'
                       : node.status === 'LOST'
                       ? 'border-[#b91c1c] bg-[#fef2f2]'
-                      : 'border-[#3b7197] bg-white';
+                      : `${aggression.ringBorderClass} ${
+                          aggression.band === 'FRENZIED'
+                            ? 'bg-[#fef2f2]'
+                            : aggression.band === 'VOLATILE'
+                            ? 'bg-[#fff7ed]'
+                            : aggression.band === 'RESTLESS'
+                            ? 'bg-[#fffbeb]'
+                            : 'bg-white'
+                        }`;
 
                   return (
-                    <button
-                      key={node.id}
-                      type="button"
-                      onClick={() => setFocusedTerritoryId(node.id)}
-                      style={{
-                        left: `${node.xPct}%`,
-                        top: `${node.yPct}%`,
-                      }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg border-2 shadow-xs transition-transform cursor-pointer text-left min-w-[104px] ${statusColor} ${
-                        isFocused ? 'ring-2 ring-slate-900 scale-105 z-10' : 'hover:scale-105'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1.5">
-                        <ClanEmblem clanId={node.clanId} className="w-4 h-4 shrink-0" />
-                        <span className="text-[10px] font-mono font-bold tabular-nums text-slate-700">
-                          G{node.garrison} / T{node.threat}
-                        </span>
-                      </div>
-                      <div className="text-[11px] font-semibold text-slate-900 truncate mt-0.5">
-                        {node.name}
-                      </div>
-                      <div className="text-[9px] font-mono text-slate-500">
-                        {node.status}
-                      </div>
-                    </button>
+                    <React.Fragment key={node.id}>
+                      {isContested && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            left: `${node.xPct}%`,
+                            top: `${node.yPct}%`,
+                            background: aggression.auraBgStyle,
+                          }}
+                          className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-36 h-28 rounded-full flex items-center justify-center"
+                        >
+                          <div
+                            className={`w-28 h-20 rounded-2xl border-2 border-dashed ${
+                              aggression.ringBorderClass
+                            } opacity-75 ${
+                              aggression.pulse ? 'motion-safe:animate-pulse' : ''
+                            }`}
+                          />
+                          {aggression.band === 'FRENZIED' && (
+                            <span className="absolute w-32 h-24 rounded-2xl border border-[#b91c1c]/40 motion-safe:animate-ping" />
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setFocusedTerritoryId(node.id)}
+                        style={{
+                          left: `${node.xPct}%`,
+                          top: `${node.yPct}%`,
+                        }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg border-2 shadow-xs transition-transform cursor-pointer text-left min-w-[112px] ${statusColor} ${
+                          isFocused ? 'ring-2 ring-slate-900 scale-105 z-20' : 'z-10 hover:scale-105'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <ClanEmblem clanId={node.clanId} className="w-4 h-4 shrink-0" />
+                          <span className="text-[10px] font-mono font-bold tabular-nums text-slate-700">
+                            G{node.garrison} / T{node.threat}
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-semibold text-slate-900 truncate mt-0.5">
+                          {node.name}
+                        </div>
+                        <div className="flex items-center justify-between gap-1 text-[9px] font-mono mt-0.5">
+                          <span className="text-slate-600">{node.status}</span>
+                          {isContested && (
+                            <span
+                              className={`font-bold ${aggression.badgeTextClass}`}
+                              title={`Clan Grudge: ${nodeGrudge}`}
+                            >
+                              {aggression.label}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
             </div>
 
-            {/* Territory Inspector */}
+            {/* Story-Gated Territory Inspector */}
             {focusedTerritory && (
               <aside className="lg:col-span-4 bg-white border border-slate-300 rounded-xl p-5 space-y-4">
                 <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
@@ -574,23 +856,121 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                       Act {focusedTerritory.act} · {focusedTerritory.status}
                     </div>
                     <h3 className="font-display text-xl font-bold text-slate-900 mt-0.5">
-                      {focusedTerritory.name}
+                      {focusedStory?.placeTitle ?? focusedTerritory.name}
                     </h3>
                   </div>
                   <ClanEmblem clanId={focusedTerritory.clanId} className="w-8 h-8" />
                 </div>
 
-                <div className="text-xs space-y-2 text-slate-600">
+                {/* Place Heritage & Villager Stake */}
+                {focusedStory && (
+                  <div className="p-3.5 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-2 text-xs">
+                    <div className="font-mono font-semibold text-[#1b4332]">
+                      Place History &amp; Why Willow&rsquo;s End Cares
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      {focusedStory.heritageRole}
+                    </p>
+                    <p className="text-slate-600 leading-relaxed pt-1 border-t border-slate-200/80">
+                      <strong className="text-slate-800">Village Stake: </strong>
+                      {focusedStory.villagerStake}
+                    </p>
+                  </div>
+                )}
+
+                {/* Petitioner Dialogue & Mandatory Story Request Gate */}
+                {focusedStory && (
+                  <div className="p-3.5 rounded-lg bg-white border border-slate-300 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      {(() => {
+                        const speakerImg = resolveDilemmaSpeakerPortrait(
+                          focusedStory.portraitKey
+                        );
+                        return speakerImg ? (
+                          <img
+                            src={speakerImg}
+                            alt={focusedStory.speakerName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-lg object-cover object-top border border-slate-300 bg-[#faf6f0] shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-lg bg-[#faf6f0] border border-slate-300 flex items-center justify-center shrink-0">
+                            <ClanEmblem clanId={focusedStory.speakerClan} className="w-6 h-6" />
+                          </div>
+                        );
+                      })()}
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-mono text-[#b45309] font-semibold">
+                          Local Request · {focusedStory.speakerName} ({focusedStory.speakerRole})
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">
+                          {focusedStory.requestTitle}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      {focusedStory.requestBrief}
+                    </p>
+
+                    <div className="space-y-1.5">
+                      {focusedStory.dialogueLines.map((line, i) => (
+                        <div
+                          key={i}
+                          className="p-2.5 rounded-md bg-[#faf6f0] border border-slate-200 text-xs"
+                        >
+                          <span className="font-semibold text-slate-900">
+                            {line.speaker}:{' '}
+                          </span>
+                          <span className="text-slate-700">{line.text}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {!focusedResolvedChoice ? (
+                      <div className="space-y-2 pt-2 border-t border-slate-200">
+                        <div className="text-[11px] font-mono font-semibold text-[#1b4332]">
+                          Answer This Local Request to Unlock Deployment:
+                        </div>
+                        {focusedStory.choices.map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() =>
+                              onAnswerTerritoryRequest?.(focusedTerritory.id, ch)
+                            }
+                            className="w-full text-left p-2.5 rounded-lg border border-slate-300 bg-[#faf6f0] hover:border-[#1b4332] hover:bg-[#f0fdf4] transition-colors cursor-pointer space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                              <span>{ch.label}</span>
+                              <span className="text-[10px] font-mono text-[#1b4332] shrink-0">
+                                {ch.stanceTag}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[#1b4332] font-mono">
+                              {ch.rewardNote}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-2.5 rounded-lg bg-[#f0fdf4] border border-[#86efac] text-xs space-y-1">
+                        <div className="font-mono font-semibold text-[#1b4332]">
+                          Request Answered: {focusedResolvedChoice.stanceTag}
+                        </div>
+                        <p className="text-slate-700 leading-relaxed">
+                          {focusedResolvedChoice.replyLine}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="text-xs space-y-1.5 text-slate-600 pt-1">
                   <div className="flex justify-between">
                     <span>Claimant / Raider</span>
                     <span className="font-semibold text-slate-900">
                       {CLAN_PROFILES[focusedTerritory.clanId].name}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Terrain Template</span>
-                    <span className="font-semibold text-slate-900">
-                      {focusedTerritory.terrainLabel}
                     </span>
                   </div>
                   <div className="flex justify-between font-mono tabular-nums">
@@ -599,35 +979,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                       +{focusedTerritory.sunpetalYield} Sunpetals · +{focusedTerritory.shardYield} Shards
                     </span>
                   </div>
-                  {focusedMutator && (
-                    <div className="pt-2 border-t border-slate-200 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 text-slate-500">
-                          <Wind
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: focusedMutator.accentColor }}
-                          />
-                          Sector Condition
-                        </span>
-                        <span
-                          className="font-semibold"
-                          style={{ color: focusedMutator.accentColor }}
-                        >
-                          {focusedMutator.name} ({focusedMutator.shortTag})
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 leading-snug">
-                        {focusedMutator.shiftRule}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-3.5 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                    <span className="font-semibold text-slate-800">
-                      Upkeep Formula: Garrison vs. Threat
-                    </span>
+                  <div className="flex justify-between font-mono tabular-nums">
+                    <span>Garrison vs. Threat</span>
                     <span
                       className={
                         focusedTerritory.garrison >= focusedTerritory.threat
@@ -638,40 +991,67 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                       {focusedTerritory.garrison} vs {focusedTerritory.threat}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    If this territory is threatened and left unchosen at Council, it holds only if
-                    Garrison ≥ Threat.
-                  </p>
-                  {focusedTerritory.status === 'OWNED' && (
-                    <button
-                      type="button"
-                      disabled={sunpetals < 3}
-                      onClick={() => onReinforceTerritory(focusedTerritory.id)}
-                      className="w-full py-2 px-3 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-lg transition-colors cursor-pointer"
-                    >
-                      Fortify Garrison +1 (3 Sunpetals)
-                    </button>
+                  {focusedMutator && (
+                    <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-slate-500">
+                        <Wind
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: focusedMutator.accentColor }}
+                        />
+                        {focusedMutator.name}
+                      </span>
+                      <span
+                        className="font-semibold"
+                        style={{ color: focusedMutator.accentColor }}
+                      >
+                        {focusedMutator.shortTag}
+                      </span>
+                    </div>
                   )}
                 </div>
 
-                {(focusedTerritory.hasWildConstruct || focusedTerritory.hasPrizeConstruct) && (
-                  <div className="text-xs text-[#b45309] bg-[#fffbeb] border border-[#fde68a] rounded-lg p-3">
-                    {focusedTerritory.hasPrizeConstruct
-                      ? 'Rival Prize construct sighted here: reduce below half HP and Tame (1 EP) to steal it.'
-                      : 'Wild construct spotted here: move adjacent and spend 1 EP to Tame it.'}
+                {focusedTerritory.status === 'OWNED' && (
+                  <button
+                    type="button"
+                    disabled={sunpetals < 3}
+                    onClick={() => onReinforceTerritory(focusedTerritory.id)}
+                    className="w-full py-2 px-3 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Fortify Garrison +1 (3 Sunpetals)
+                  </button>
+                )}
+
+                {focusedStory && (
+                  <div className="p-3 rounded-lg bg-[#faf6f0] border border-slate-200 text-[11px] space-y-1">
+                    <div className="font-semibold text-slate-900">
+                      Field Briefing · Objective &amp; Loss Condition
+                    </div>
+                    <div className="text-slate-700">
+                      <strong>Win:</strong> {focusedStory.missionBriefing.objective}
+                    </div>
+                    <div className="text-[#991b1b]">
+                      <strong>Loss:</strong> {focusedStory.missionBriefing.lossCondition}
+                    </div>
                   </div>
                 )}
 
                 <div className="space-y-2.5">
                   {focusedTerritory.status !== 'OWNED' && (
-                    <button
-                      type="button"
-                      onClick={() => onPlanAttack(focusedTerritory)}
-                      className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#b91c1c] hover:bg-[#991b1b] rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <span>Survey &amp; Plan Attack on {focusedTerritory.name}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
+                    focusedResolvedChoice || !focusedStory ? (
+                      <button
+                        type="button"
+                        onClick={() => onPlanAttack(focusedTerritory)}
+                        className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-[#b91c1c] hover:bg-[#991b1b] rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <span>Answer Call &amp; March to {focusedTerritory.name}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <div className="w-full py-2.5 px-4 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-300 rounded-lg flex items-center justify-center gap-2">
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>Respond to Local Request Above Before Marching</span>
+                      </div>
+                    )
                   )}
 
                   <button
@@ -693,33 +1073,35 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
           </>
         )}
 
-        {/* SUBVIEW 1B: CLAN RELATIONS & SHARD DIPLOMACY */}
-        {subView === 'RELATIONS' && (
+        {/* SUBVIEW 1B: CLAN RELATIONS, MILESTONES & DYNAMIC TRADE */}
+        {!showOpeningDialogue && subView === 'RELATIONS' && (
           <section className="space-y-6">
-            {/* Diplomacy Header & Comparative Spectrum */}
+            {/* Diplomacy Header & Milestone Spectrum */}
             <div className="bg-white border border-slate-300 rounded-xl p-5 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
                 <div className="space-y-1 max-w-2xl">
                   <div className="text-xs font-mono font-semibold text-[#1b4332]">
-                    Basin Diplomacy &amp; Threat Relief · Season {Math.min(12, season)} / 12
+                    Basin Diplomacy &amp; Standing Milestones · Season {Math.min(12, season)} / 12
                   </div>
                   <h2 className="font-display text-2xl font-bold text-slate-900">
-                    Clan Relations &amp; Shard Gifting
+                    Clan Relations, Trade Tiers &amp; Shard Gifting
                   </h2>
                   <p className="text-sm text-slate-600 leading-relaxed">
-                    Every <span className="font-mono font-semibold text-[#b91c1c]">25 Grudge</span>{' '}
-                    adds +1 Threat on clan raids, while every{' '}
-                    <span className="font-mono font-semibold text-[#1b4332]">25 Favor</span>{' '}
-                    grants -1 Threat relief (up to -2). Gift excess Recon Shards to calm rival
-                    houses and lower active sector Threat levels.
+                    Every clan climbs four standing milestones:{' '}
+                    <span className="font-semibold text-[#9a3412]">Cold</span> →{' '}
+                    <span className="font-semibold text-[#3b7197]">Neutral</span> →{' '}
+                    <span className="font-semibold text-[#0d9488]">Allied</span> →{' '}
+                    <span className="font-semibold text-[#1b4332]">Bonded</span>. Advancing
+                    milestones unlocks richer trade offers and discounts Amber costs, while
+                    Shard gifts cool clan aggression on contested Basin territories.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
                   <div className="px-3.5 py-2 rounded-lg bg-[#faf6f0] border border-slate-300 text-right">
-                    <div className="text-[11px] text-slate-500">Available Shards</div>
-                    <div className="text-lg font-mono font-bold tabular-nums text-[#3b7197]">
-                      {shards} Shards
+                    <div className="text-[11px] text-slate-500">Available Funds</div>
+                    <div className="text-base font-mono font-bold tabular-nums text-[#3b7197]">
+                      {shards} Shards · {settlement.amberStock} Amber
                     </div>
                   </div>
                   {onBackToMap && (
@@ -735,20 +1117,20 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                 </div>
               </div>
 
-              {/* 7-Clan Comparative Standing Bar Matrix */}
+              {/* 7-Clan Milestone Progress Overview */}
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="text-xs font-mono font-semibold text-slate-600">
-                    Basin Standing Ledger (Grudge vs. Favor across 7 Clans)
+                    Basin Standing Ledger (Cold · Neutral · Allied · Bonded)
                   </h3>
                   <div className="flex items-center gap-4 text-[11px] font-mono text-slate-500">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-xs bg-[#b91c1c] inline-block" />
-                      Grudge (Aggression)
+                      Aggression (Grudge)
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-xs bg-[#1b4332] inline-block" />
-                      Favor (Goodwill)
+                      Progress Toward Next Tier
                     </span>
                   </div>
                 </div>
@@ -758,7 +1140,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                     const isAllied = ALLIED_CLAN_IDS.includes(cid);
                     const g = grudge[cid] ?? 0;
                     const f = clanFavor[cid] ?? 0;
-                    const meta = getClanStandingMeta(g, f, isAllied);
+                    const meta = getClanMilestoneMeta(g, f, isAllied);
+                    const aggr = getClanAggressionVisual(g);
                     const clan = CLAN_PROFILES[cid];
                     return (
                       <div
@@ -772,33 +1155,48 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               {clan.name}
                             </span>
                           </div>
-                          <span className={`text-[11px] font-semibold shrink-0 ${meta.toneClass}`}>
-                            {meta.tierLabel}
+                          <span className={`text-[11px] font-bold shrink-0 ${meta.toneClass}`}>
+                            {meta.label}
                           </span>
                         </div>
 
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           {!isAllied && (
                             <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums">
-                              <span className="w-11 text-slate-500 shrink-0">Grudge</span>
+                              <span className="w-16 text-slate-500 shrink-0">
+                                {aggr.label}
+                              </span>
                               <div className="flex-1 h-1.5 bg-slate-200 rounded-xs overflow-hidden">
                                 <div
-                                  className="h-full bg-[#b91c1c] transition-all duration-200"
-                                  style={{ width: `${Math.min(100, g)}%` }}
+                                  className="h-full transition-all duration-200"
+                                  style={{
+                                    width: `${Math.min(100, g)}%`,
+                                    backgroundColor: aggr.hexColor,
+                                  }}
                                 />
                               </div>
-                              <span className="w-7 text-right text-slate-800">{g}</span>
                             </div>
                           )}
-                          <div className="flex items-center gap-2 text-[10px] font-mono tabular-nums">
-                            <span className="w-11 text-slate-500 shrink-0">Favor</span>
-                            <div className="flex-1 h-1.5 bg-slate-200 rounded-xs overflow-hidden">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-600">
+                              <span>
+                                {meta.nextMilestoneLabel
+                                  ? `To ${meta.nextMilestoneLabel}`
+                                  : 'Peak Accord'}
+                              </span>
+                              <span className="font-semibold text-slate-800">
+                                {meta.progressToNextPct}%
+                              </span>
+                            </div>
+                            <div className="h-1.5 bg-slate-200 rounded-xs overflow-hidden">
                               <div
-                                className="h-full bg-[#1b4332] transition-all duration-200"
-                                style={{ width: `${Math.min(100, f)}%` }}
+                                className="h-full transition-all duration-200"
+                                style={{
+                                  width: `${meta.progressToNextPct}%`,
+                                  backgroundColor: meta.fillColor,
+                                }}
                               />
                             </div>
-                            <span className="w-7 text-right text-slate-800">{f}</span>
                           </div>
                         </div>
                       </div>
@@ -808,14 +1206,14 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
               </div>
             </div>
 
-            {/* Rival Basin Houses (Gift Shards to Lower Grudge & Sector Threat) */}
+            {/* Rival Basin Houses (Milestone Standing, Dynamic Barter & Shard Gifting) */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="font-display text-xl font-bold text-slate-900">
-                  Rival Basin Houses · Lower Aggression &amp; Sector Threat
+                  Rival Basin Houses · Cool Grudge &amp; Unlock Border Trade
                 </h3>
                 <span className="text-xs font-mono text-slate-500">
-                  Direct shard tributes reduce Grudge, raise Favor, and lower Threat on claimed sectors
+                  Gift Shards to ease aggression and advance Cold → Neutral → Allied → Bonded
                 </span>
               </div>
 
@@ -824,7 +1222,15 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                   const clan = CLAN_PROFILES[cid];
                   const g = grudge[cid] ?? 0;
                   const f = clanFavor[cid] ?? 0;
-                  const meta = getClanStandingMeta(g, f, false);
+                  const meta = getClanMilestoneMeta(g, f, false);
+                  const aggr = getClanAggressionVisual(g);
+                  const offer = getClanMilestoneTradeOffer(cid, meta.milestone);
+                  const tradedThisSeason = settlement.caravanContractsDone.includes(offer.id);
+                  const canAffordTrade =
+                    offer.unlocked &&
+                    !tradedThisSeason &&
+                    settlement.amberStock >= offer.amberCost;
+
                   const clanTerritories = territories.filter((t) => t.clanId === cid);
                   const reducibleTerritories = clanTerritories.filter(
                     (t) => t.status !== 'LOST' && t.threat > 1
@@ -873,8 +1279,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                           </div>
 
                           <div className="text-right shrink-0">
-                            <div className={`text-xs font-semibold ${meta.toneClass}`}>
-                              {meta.tierLabel}
+                            <div className={`text-xs font-bold ${meta.toneClass}`}>
+                              Standing: {meta.label}
                             </div>
                             <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5">
                               Threat Mod:{' '}
@@ -899,39 +1305,122 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                           {clan.actIntro} {meta.summaryText}
                         </p>
 
-                        {/* Grudge & Favor Dual Bars */}
-                        <div className="p-3.5 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-2.5">
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-[#b91c1c]">
-                                <Swords className="w-3.5 h-3.5 shrink-0" />
-                                Grudge (Aggression)
+                        {/* 4-Stage Milestone Ladder & Next-Tier Progress + Aggression Bar */}
+                        <div className="p-3.5 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-3">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className={`font-semibold ${meta.toneClass}`}>
+                                Milestone: {meta.label}
                               </span>
-                              <span className="text-slate-900 font-bold">{g} / 100</span>
+                              <span className="font-mono text-[11px] tabular-nums text-slate-600">
+                                {meta.nextMilestoneLabel
+                                  ? `Next Tier (${meta.nextMilestoneLabel}): ${meta.progressToNextPct}%`
+                                  : 'Bonded Tier Complete'}
+                              </span>
                             </div>
-                            <div className="h-2.5 bg-slate-200 rounded-xs overflow-hidden">
+
+                            {/* Segmented Milestone Steps */}
+                            <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
+                              {CLAN_MILESTONE_ORDER.map((mId, idx) => {
+                                const currentIdx = CLAN_MILESTONE_ORDER.indexOf(meta.milestone);
+                                const reached = idx <= currentIdx;
+                                const active = idx === currentIdx;
+                                return (
+                                  <div
+                                    key={mId}
+                                    className={`px-1.5 py-1 rounded text-center border ${
+                                      active
+                                        ? `${meta.pillBgClass} ${meta.toneClass} font-bold`
+                                        : reached
+                                        ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#1b4332]'
+                                        : 'bg-white border-slate-200 text-slate-400'
+                                    }`}
+                                  >
+                                    {mId === 'COLD'
+                                      ? 'Cold'
+                                      : mId === 'NEUTRAL'
+                                      ? 'Neutral'
+                                      : mId === 'ALLIED'
+                                      ? 'Allied'
+                                      : 'Bonded'}
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="h-2 bg-slate-200 rounded-xs overflow-hidden">
                               <div
-                                className="h-full bg-[#b91c1c] transition-all duration-200"
-                                style={{ width: `${Math.min(100, g)}%` }}
+                                className="h-full transition-all duration-200"
+                                style={{
+                                  width: `${meta.progressToNextPct}%`,
+                                  backgroundColor: meta.fillColor,
+                                }}
                               />
                             </div>
+                            <p className="text-[11px] text-slate-500 leading-snug">
+                              {meta.nextRequirementHint}
+                            </p>
                           </div>
 
-                          <div className="space-y-1">
+                          <div className="pt-2 border-t border-slate-200 space-y-1">
                             <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                              <span className="inline-flex items-center gap-1.5 font-semibold text-[#1b4332]">
-                                <HeartHandshake className="w-3.5 h-3.5 shrink-0" />
-                                Favor (Goodwill)
+                              <span
+                                className={`inline-flex items-center gap-1.5 font-semibold ${aggr.badgeTextClass}`}
+                              >
+                                <Swords className="w-3.5 h-3.5 shrink-0" />
+                                Conflict Intensity: {aggr.label}
                               </span>
-                              <span className="text-slate-900 font-bold">{f} / 100</span>
+                              <span className="text-slate-600 text-[11px]">
+                                Map Aura Active
+                              </span>
                             </div>
-                            <div className="h-2.5 bg-slate-200 rounded-xs overflow-hidden">
+                            <div className="h-2 bg-slate-200 rounded-xs overflow-hidden">
                               <div
-                                className="h-full bg-[#1b4332] transition-all duration-200"
-                                style={{ width: `${Math.min(100, f)}%` }}
+                                className="h-full transition-all duration-200"
+                                style={{
+                                  width: `${Math.min(100, g)}%`,
+                                  backgroundColor: aggr.hexColor,
+                                }}
                               />
                             </div>
                           </div>
+                        </div>
+
+                        {/* Milestone-Driven Clan Trade Offer */}
+                        <div className="p-3.5 rounded-lg bg-white border border-slate-200 space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900">
+                              {offer.offerTitle}
+                            </span>
+                            <span className={`font-mono text-[11px] font-semibold ${meta.toneClass}`}>
+                              {meta.label} Offer
+                            </span>
+                          </div>
+                          <div className="text-slate-600">{offer.whatTheyWant}</div>
+                          <div className="font-medium text-[#1b4332]">{offer.whatWeGet}</div>
+                          <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                            {offer.nextTierPreview}
+                          </div>
+                          {offer.unlocked && (
+                            <button
+                              type="button"
+                              disabled={!canAffordTrade || !onExecuteMilestoneTrade}
+                              onClick={() => {
+                                onExecuteMilestoneTrade?.(offer);
+                                setGiftFeedback({
+                                  clanId: cid,
+                                  text: `${offer.offerTitle} executed with ${clan.name}: ${offer.whatWeGet}.`,
+                                });
+                              }}
+                              className="mt-1 w-full py-2 px-3 text-xs font-semibold rounded-lg bg-[#b45309] hover:bg-[#92400e] disabled:bg-slate-100 disabled:text-slate-400 text-white transition-colors cursor-pointer"
+                            >
+                              {tradedThisSeason
+                                ? 'Seasonal Trade Completed'
+                                : settlement.amberStock >= offer.amberCost
+                                ? `Execute Trade (${offer.amberCost} Amber)`
+                                : `Need ${offer.amberCost} Amber at Press`}
+                            </button>
+                          )}
                         </div>
 
                         {/* Sector Threat Breakdown */}
@@ -973,7 +1462,7 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               onGiftShards?.(cid, 2);
                               setGiftFeedback({
                                 clanId: cid,
-                                text: `Envoy Offering sent to ${clan.name}: -25 Grudge, +15 Favor, and -1 Threat on highest-threat sector.`,
+                                text: `Envoy Offering sent to ${clan.name}: cooled aggression, boosted milestone progress, and eased top sector Threat.`,
                               });
                             }}
                             className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-white bg-[#3b7197] hover:bg-[#2c5877] disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -989,7 +1478,7 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               onGiftShards?.(cid, 4);
                               setGiftFeedback({
                                 clanId: cid,
-                                text: `Grand Tribute sent to ${clan.name}: -50 Grudge, +30 Favor, and -1 Threat across all clan sectors.`,
+                                text: `Grand Tribute sent to ${clan.name}: halved hostility, leaped toward the next tier, and dropped all sector Threat.`,
                               });
                             }}
                             className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -999,8 +1488,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                           </button>
                         </div>
                         <div className="text-[11px] text-slate-500 flex flex-wrap justify-between gap-2">
-                          <span>2 Shards: -25 Grudge · +15 Favor · -1 top Threat</span>
-                          <span>4 Shards: -50 Grudge · +30 Favor · -1 all Threat</span>
+                          <span>2 Shards: Thaw Grudge · Advance Milestone · -1 top Threat</span>
+                          <span>4 Shards: Deep Cool · Major Tier Leap · -1 all Threat</span>
                         </div>
                       </div>
                     </article>
@@ -1009,14 +1498,14 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
               </div>
             </div>
 
-            {/* Allied Guilds & Nomads (Gift Shards for Favor & Border Garrison Aid) */}
+            {/* Allied Guilds & Nomads (Milestone Standing, Dynamic Trade Offers & Shard Gifts) */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="font-display text-xl font-bold text-slate-900">
-                  Allied Basin Guilds · Pact Favor &amp; Border Aid
+                  Allied Basin Guilds · Trade Tiers &amp; Border Aid
                 </h3>
                 <span className="text-xs font-mono text-slate-500">
-                  Gift excess Shards to strengthen allied pacts and reinforce vulnerable borders
+                  Higher milestones upgrade Amber trade payouts and cut Amber costs at Bonded
                 </span>
               </div>
 
@@ -1024,7 +1513,13 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                 {ALLIED_CLAN_IDS.map((cid) => {
                   const clan = CLAN_PROFILES[cid];
                   const f = clanFavor[cid] ?? 0;
-                  const meta = getClanStandingMeta(0, f, true);
+                  const meta = getClanMilestoneMeta(0, f, true);
+                  const offer = getClanMilestoneTradeOffer(cid, meta.milestone);
+                  const tradedThisSeason = settlement.caravanContractsDone.includes(offer.id);
+                  const canAffordTrade =
+                    offer.unlocked &&
+                    !tradedThisSeason &&
+                    settlement.amberStock >= offer.amberCost;
                   const portraitSrc = CLAN_COMMANDER_PORTRAITS[cid];
                   const hasFeedback = giftFeedback?.clanId === cid;
 
@@ -1060,27 +1555,99 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               </h4>
                             </div>
                           </div>
-                          <span className={`text-xs font-semibold shrink-0 ${meta.toneClass}`}>
-                            {meta.tierLabel}
+                          <span className={`text-xs font-bold shrink-0 ${meta.toneClass}`}>
+                            {meta.label}
                           </span>
                         </div>
 
                         <p className="text-xs text-slate-600 leading-relaxed">{clan.actIntro}</p>
 
-                        <div className="p-3 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-1.5">
-                          <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                        {/* Milestone Ladder + Progress to Next Tier */}
+                        <div className="p-3 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-2">
+                          <div className="flex items-center justify-between text-xs">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[#1b4332]">
                               <Shield className="w-3.5 h-3.5 shrink-0" />
-                              Alliance Favor
+                              {meta.label}
                             </span>
-                            <span className="font-bold text-slate-900">{f} / 100</span>
+                            <span className="font-mono text-[11px] tabular-nums text-slate-700">
+                              {meta.nextMilestoneLabel
+                                ? `${meta.progressToNextPct}% to ${meta.nextMilestoneLabel}`
+                                : 'Peak Bonded'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
+                            {CLAN_MILESTONE_ORDER.map((mId, idx) => {
+                              const currentIdx = CLAN_MILESTONE_ORDER.indexOf(meta.milestone);
+                              const reached = idx <= currentIdx;
+                              const active = idx === currentIdx;
+                              return (
+                                <div
+                                  key={mId}
+                                  className={`px-1 py-0.5 rounded text-center border ${
+                                    active
+                                      ? `${meta.pillBgClass} ${meta.toneClass} font-bold`
+                                      : reached
+                                      ? 'bg-[#f0fdf4] border-[#bbf7d0] text-[#1b4332]'
+                                      : 'bg-white border-slate-200 text-slate-400'
+                                  }`}
+                                >
+                                  {mId === 'COLD'
+                                    ? 'Cold'
+                                    : mId === 'NEUTRAL'
+                                    ? 'Neutral'
+                                    : mId === 'ALLIED'
+                                    ? 'Allied'
+                                    : 'Bonded'}
+                                </div>
+                              );
+                            })}
                           </div>
                           <div className="h-2 bg-slate-200 rounded-xs overflow-hidden">
                             <div
-                              className="h-full bg-[#1b4332] transition-all duration-200"
-                              style={{ width: `${Math.min(100, f)}%` }}
+                              className="h-full transition-all duration-200"
+                              style={{
+                                width: `${meta.progressToNextPct}%`,
+                                backgroundColor: meta.fillColor,
+                              }}
                             />
                           </div>
+                        </div>
+
+                        {/* Active Milestone Trade Offer */}
+                        <div className="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900">
+                              {offer.offerTitle}
+                            </span>
+                            <span className={`font-mono text-[10px] font-semibold ${meta.toneClass}`}>
+                              {meta.label} Rate
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600">{offer.whatTheyWant}</div>
+                          <div className="text-[11px] font-medium text-[#1b4332]">
+                            {offer.whatWeGet}
+                          </div>
+                          <div className="text-[10px] text-slate-500 pt-1 border-t border-slate-100">
+                            {offer.nextTierPreview}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!canAffordTrade || !onExecuteMilestoneTrade}
+                            onClick={() => {
+                              onExecuteMilestoneTrade?.(offer);
+                              setGiftFeedback({
+                                clanId: cid,
+                                text: `${offer.offerTitle} shipped with ${clan.name}: ${offer.whatWeGet}.`,
+                              });
+                            }}
+                            className="mt-1 w-full py-2 px-3 text-xs font-semibold rounded-lg bg-[#b45309] hover:bg-[#92400e] disabled:bg-slate-100 disabled:text-slate-400 text-white transition-colors cursor-pointer"
+                          >
+                            {tradedThisSeason
+                              ? 'Seasonal Trade Completed'
+                              : settlement.amberStock >= offer.amberCost
+                              ? `Trade ${offer.amberCost} Amber`
+                              : `Need ${offer.amberCost} Amber`}
+                          </button>
                         </div>
 
                         {hasFeedback && (
@@ -1099,7 +1666,7 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               onGiftShards?.(cid, 2);
                               setGiftFeedback({
                                 clanId: cid,
-                                text: `${clan.name} received 2 Shards: +20 Favor and +1 Garrison sent to your most exposed border.`,
+                                text: `${clan.name} received 2 Shards: boosted standing toward next tier and +1 Border Garrison.`,
                               });
                             }}
                             className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#1b4332] hover:bg-[#143326] disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1114,7 +1681,7 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               onGiftShards?.(cid, 4);
                               setGiftFeedback({
                                 clanId: cid,
-                                text: `${clan.name} received 4 Shards: +40 Favor, +1 Garrison on 2 borders, and -1 Act Threat.`,
+                                text: `${clan.name} received 4 Shards: major leap toward Bonded, +2 Border Garrisons, and -1 Act Threat.`,
                               });
                             }}
                             className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#3b7197] hover:bg-[#2c5877] disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -1124,7 +1691,7 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                           </button>
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          2 Shards: +20 Favor · +1 Garrison · 4 Shards: +40 Favor · +2 Garrisons · -1 Act Threat
+                          2 Shards: Advance Tier · +1 Garrison · 4 Shards: Major Leap · +2 Garrisons · -1 Act Threat
                         </div>
                       </div>
                     </article>
@@ -1229,7 +1796,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                               ? 'text-[#b91c1c] font-semibold'
                               : front.operationType === 'ZONE_CONTROL'
                               ? 'text-[#1d4ed8] font-semibold'
-                              : front.operationType === 'CAPTURE_FLAG'
+                              : front.operationType === 'CAPTURE_FLAG' ||
+                                front.operationType === 'ESCORT_CONVOY'
                               ? 'text-[#c2410c] font-semibold'
                               : 'text-[#1b4332] font-semibold'
                           }
@@ -1244,6 +1812,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                             ? 'Offensive Strike'
                             : front.operationType === 'CAPTURE_FLAG'
                             ? 'Capture Flag · Vault Heist'
+                            : front.operationType === 'ESCORT_CONVOY'
+                            ? 'Escort Convoy · Caravan'
                             : front.operationType === 'ZONE_CONTROL'
                             ? 'Zone Control A·B·C'
                             : front.operationType === 'BATTLE_ROYALE'
@@ -1280,6 +1850,12 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                         </div>
                       )}
 
+                      {front.hasObjectiveShift && (
+                        <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-[#fff7ed] border border-[#fdba74] text-[11px] font-medium text-[#9a3412]">
+                          Mid-Battle Shift Expected (Turn 3 Objective Escalation)
+                        </div>
+                      )}
+
                       {front.isBossFront && front.bossRewardSummary && (
                         <div className="mt-2.5 p-2.5 rounded-lg bg-[#fff7ed] border border-[#fdba74] text-xs text-[#9a3412]">
                           Boss Spoils: {front.bossRewardSummary}
@@ -1311,6 +1887,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                           ? 'Survey & Plan Strike'
                           : front.operationType === 'CAPTURE_FLAG'
                           ? 'Plan Vault Heist'
+                          : front.operationType === 'ESCORT_CONVOY'
+                          ? 'Plan Convoy Escort'
                           : front.operationType === 'ZONE_CONTROL'
                           ? 'Survey Zones & Recon'
                           : front.operationType === 'BATTLE_ROYALE'
@@ -1352,6 +1930,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                       ? 'Offensive Strike Survey'
                       : selectedFront.operationType === 'CAPTURE_FLAG'
                       ? 'Vault Heist Reconnaissance'
+                      : selectedFront.operationType === 'ESCORT_CONVOY'
+                      ? 'Supply Convoy Reconnaissance'
                       : selectedFront.operationType === 'ZONE_CONTROL'
                       ? 'Tri-Sector Zone Survey'
                       : selectedFront.operationType === 'BATTLE_ROYALE'
@@ -1386,6 +1966,8 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                     ? 'Proceed to Strike & Trap Prep'
                     : selectedFront.operationType === 'CAPTURE_FLAG'
                     ? 'Proceed to Heist Prep'
+                    : selectedFront.operationType === 'ESCORT_CONVOY'
+                    ? 'Proceed to Escort Prep'
                     : selectedFront.operationType === 'ZONE_CONTROL'
                     ? 'Proceed to Zone Relay Prep'
                     : selectedFront.operationType === 'BATTLE_ROYALE'
@@ -1710,6 +2292,19 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
               </div>
             )}
 
+            {lastSpoilsReport.pillarNotes && lastSpoilsReport.pillarNotes.length > 0 && (
+              <div className="p-3.5 rounded-lg bg-[#faf6f0] border border-slate-200 space-y-1.5">
+                <div className="text-xs font-semibold text-slate-900">
+                  Hearth Pillar &amp; Upkeep Modifiers
+                </div>
+                <ul className="space-y-1 text-xs text-slate-700">
+                  {lastSpoilsReport.pillarNotes.map((note, idx) => (
+                    <li key={idx}>• {note}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-800">
                 Unchosen Threatened Territories (Held if Garrison ≥ Threat)
@@ -1813,6 +2408,21 @@ export const CampaignMap: React.FC<CampaignMapProps> = ({
                     ? 'By Warden decree, the Sunpetal Kin opens its gates. Outriders, Aerie spotters, and Bastion keepers lower their spears as orange blossoms root along every fractured stone plinth.'
                     : 'Every surviving Sanctuary Plinth channels its light inward to Sunpetal Gate. Your constructs stand unmatched across the Basin, guardians of a fiercely concentrated flame.'}
                 </p>
+                <div className="p-4 rounded-xl bg-[#faf6f0] border border-slate-200 space-y-2">
+                  <div className="text-xs font-mono font-semibold text-slate-600">
+                    Twelve-Season Stewardship Legacy ({decreeLog.length} Decrees Recorded)
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono tabular-nums text-xs">
+                    {PILLAR_ORDER.map((pid) => (
+                      <div key={pid} className="p-2 rounded bg-white border border-slate-200">
+                        <div className="text-slate-500">{PILLAR_META[pid].label}</div>
+                        <div className="text-base font-bold text-slate-900">
+                          {pillars[pid] ?? 50}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex justify-end">
                   <button
                     type="button"

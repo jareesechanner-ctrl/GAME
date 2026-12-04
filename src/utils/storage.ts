@@ -1,14 +1,22 @@
 import {
+  BasinPillars,
   CampaignSubView,
+  CarryoverStores,
   ClanId,
   CompanionRecord,
   CouncilFront,
+  DecreeLogEntry,
   DefenseHistoryEntry,
   Difficulty,
+  ModelUsageTier,
+  QuestChoiceLogEntry,
   ReconState,
+  SettlementSupplyState,
   StrikeDoctrine,
   TerritoryNode,
+  TrackedModelId,
   TrialAttemptTelemetry,
+  WrongFixCarryoverPenalty,
 } from '../types/game';
 
 export const SAVE_STORAGE_KEY = 'ironbloom_save_v1';
@@ -50,6 +58,21 @@ export interface PersistedGameState {
   drillBestGrades: Record<string, 'OPTIMAL' | 'CLEARED'>;
   claimedDrillBonusIds: string[];
   visitedEncounterIds?: string[];
+  pillars?: BasinPillars;
+  storyFlags?: string[];
+  seenDecreeIds?: string[];
+  decreeLog?: DecreeLogEntry[];
+  seasonDecreesResolved?: number;
+  currentChapter?: 1 | 2 | 3 | 4 | 5;
+  questSeed?: number;
+  carryoverStores?: CarryoverStores;
+  completedQuestIds?: string[];
+  completedChapterReignsIds?: string[];
+  wrongFixPenalties?: WrongFixCarryoverPenalty[];
+  modelMastery?: Record<TrackedModelId, ModelUsageTier>;
+  questLog?: QuestChoiceLogEntry[];
+  settlement?: SettlementSupplyState;
+  resolvedTerritoryRequests?: Record<string, string>;
   trialTelemetry: TrialAttemptTelemetry[];
 }
 
@@ -95,6 +118,29 @@ export function clearPersistedCampaign(): void {
       lastSpoilsReport: null,
       defenseHistory: [],
       visitedEncounterIds: [],
+      pillars: { bloom: 50, folk: 50, vanguard: 50, stores: 50 },
+      storyFlags: [],
+      seenDecreeIds: [],
+      decreeLog: [],
+      seasonDecreesResolved: 0,
+      currentChapter: 1,
+      questSeed: Date.now() % 100000,
+      carryoverStores: { reserve: 4, contacts: [], intel: 1, standing: 0 },
+      completedQuestIds: [],
+      completedChapterReignsIds: [],
+      wrongFixPenalties: [],
+      modelMastery: {
+        SYSTEMS_THINKING: 'UNSEEN',
+        FIRST_PRINCIPLES: 'UNSEEN',
+        ROOT_CAUSE_AUDIT: 'UNSEEN',
+        MODE_CLASSIFICATION: 'UNSEEN',
+        EVIDENCE_FIRST: 'UNSEEN',
+        SECOND_ORDER_RISK: 'UNSEEN',
+        MARGIN_OF_SAFETY: 'UNSEEN',
+      },
+      questLog: [],
+      settlement: undefined,
+      resolvedTerritoryRequests: {},
     };
     window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(cleaned));
   } catch {

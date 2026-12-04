@@ -161,16 +161,16 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
   'sunpetal-reach': {
     id: 'sunpetal-reach',
     title: 'Sunpetal Reach',
-    subtitle: 'Twin Sanctuary Plinths flanked by monoliths and volatile pods',
+    subtitle: 'Twin Sanctuary Plinths flanked by thickets, high ridges, and pods',
     totalTurns: 4,
     startingEp: 2,
     terrainRows: [
-      '..B..M..',
+      '..B.TM..',
+      'HS..C.H.',
+      '..MTP.B.',
+      '.B.T.M..',
       '.S..C...',
-      '..M.P.B.',
-      '.B...M..',
-      '.S..C...',
-      '..M...B.',
+      '..M.H.B.',
     ],
     playerSpawns: [
       { unitClass: 'AILURUS', x: 2, y: 1 },
@@ -182,15 +182,15 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
   'shattered-causeway': {
     id: 'shattered-causeway',
     title: 'Shattered Causeway',
-    subtitle: 'Narrow stone bridges spanning Abyssal Chasms',
+    subtitle: 'Narrow stone bridges, high perches, and Abyssal Chasms',
     totalTurns: 5,
     startingEp: 2,
     terrainRows: [
       '..XX..M.',
-      '.S..CP..',
-      '..M..X..',
-      '.B..XX..',
-      '.S.CP...',
+      '.S.TCP..',
+      'H.M..X..',
+      '.B..XXH.',
+      '.S.CPT..',
       '..XX..B.',
     ],
     playerSpawns: [
@@ -203,16 +203,16 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
   'heart-of-grove': {
     id: 'heart-of-grove',
     title: 'Heart of the Grove',
-    subtitle: 'Inner sanctuary anchored along the western root wall',
+    subtitle: 'Inner sanctuary anchored behind tangled thickets and ridges',
     totalTurns: 5,
     startingEp: 3,
     terrainRows: [
-      '..M..B..',
-      '.B.C..M.',
-      'S..MP..X',
+      '..M.HB..',
+      'HBTC..M.',
+      'S..MPT.X',
       'S..B...X',
-      '.B.C..M.',
-      '..M..B..',
+      '.B.C.HM.',
+      '..MT.B..',
     ],
     playerSpawns: [
       { unitClass: 'LYNX', x: 1, y: 2 },
@@ -224,16 +224,16 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
   'prism-terraces': {
     id: 'prism-terraces',
     title: 'Prism Terraces',
-    subtitle: 'Elevated conduits overlooking split chasm channels',
+    subtitle: 'Elevated sniper ridges overlooking split chasm channels',
     totalTurns: 4,
     startingEp: 2,
     terrainRows: [
       '..B.X...',
-      '.S..C.M.',
-      '..M.P...',
-      '....X.B.',
-      '.S.C....',
-      '..M...B.',
+      'HS..CTM.',
+      '..M.PH..',
+      '...TX.B.',
+      '.S.C.H..',
+      '..M.T.B.',
     ],
     playerSpawns: [
       { unitClass: 'AILURUS', x: 2, y: 1 },
@@ -250,10 +250,10 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
     startingEp: 3,
     terrainRows: [
       '..B..M.E',
-      '.C..P...',
-      '..M..X..',
-      '....P.M.',
-      '.C...B..',
+      '.C..PH..',
+      '.HM.TX..',
+      '...TP.M.',
+      '.C..HB..',
       '..M..X.E',
     ],
     playerSpawns: [
@@ -271,10 +271,10 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
     startingEp: 3,
     terrainRows: [
       '..B..M..',
-      'Z.C..P..',
-      '..M..X.F',
-      '.B..M...',
-      'Z.C..P..',
+      'Z.CT.P..',
+      '.HM.TX.F',
+      '.B..MH..',
+      'Z.CT.P..',
       '..B..M..',
     ],
     playerSpawns: [
@@ -292,10 +292,10 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
     startingEp: 3,
     terrainRows: [
       '..B..M..',
-      '.C.1..P.',
-      '..M.B.M.',
-      '.B..2..C',
-      '..P..3..',
+      '.C.1.HP.',
+      '.HM.B.M.',
+      '.BT.2..C',
+      '..P.T3..',
       '..M..B..',
     ],
     playerSpawns: [
@@ -313,9 +313,9 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
     startingEp: 3,
     terrainRows: [
       'X.B..B.X',
-      '.C.M..P.',
-      '.B.CB.M.',
-      '.P..BC..',
+      '.CHMT.P.',
+      '.B.CBHM.',
+      '.PT.BC..',
       '.M..P.C.',
       'X.B..B.X',
     ],
@@ -326,12 +326,35 @@ export const TERRAIN_TEMPLATES: Record<string, TerrainTemplateSpec> = {
     ],
     abilityTags: ['inversion', 'margin_of_safety', 'second_order'],
   },
+  'supply-convoy': {
+    id: 'supply-convoy',
+    title: 'Last Supply Convoy Corridor',
+    subtitle: 'Escort an armored Sunpetal wagon from Column A to eastern Extract Pads (Col H)',
+    totalTurns: 5,
+    startingEp: 3,
+    terrainRows: [
+      '..B..M.B',
+      '..HM.TXZ',
+      '.B..P...',
+      '..C.TM..',
+      '...X.HPZ',
+      '..B..M..',
+    ],
+    playerSpawns: [
+      { unitClass: 'AILURUS', x: 1, y: 1 },
+      { unitClass: 'LYNX', x: 1, y: 3 },
+      { unitClass: 'KESTREL', x: 0, y: 4 },
+    ],
+    abilityTags: ['margin_of_safety', 'ooda', 'second_order'],
+  },
 };
 
 function isWalkableChar(ch: string): boolean {
   return (
     ch === '.' ||
     ch === 'B' ||
+    ch === 'T' ||
+    ch === 'H' ||
     ch === 'C' ||
     ch === 'F' ||
     ch === 'Z' ||
@@ -608,6 +631,8 @@ export function generateSeededRaidMission(params: {
       ? TERRAIN_TEMPLATES['tri-sector-relay']
       : operationType === 'BATTLE_ROYALE'
       ? TERRAIN_TEMPLATES['crucible-ring']
+      : operationType === 'ESCORT_CONVOY'
+      ? TERRAIN_TEMPLATES['supply-convoy']
       : TERRAIN_TEMPLATES[terrainTemplateId] ?? TERRAIN_TEMPLATES['sunpetal-reach'];
   const clan = CLAN_PROFILES[clanId];
   const rows = template.terrainRows;
@@ -615,6 +640,9 @@ export function generateSeededRaidMission(params: {
   const occupied = new Set<string>();
   for (const ps of template.playerSpawns) {
     occupied.add(`${ps.x},${ps.y}`);
+  }
+  if (operationType === 'ESCORT_CONVOY') {
+    occupied.add('0,2');
   }
 
   const laneChoice = rng.pickWeighted([
@@ -759,6 +787,7 @@ export function generateSeededRaidMission(params: {
     CAPTURE_FLAG: `Vault Heist · Reclaim ${clan.name} Sunpetal Reserves`,
     ZONE_CONTROL: bossSpec ? `Act ${bossSpec.act} Boss Finale · ${bossSpec.bossName}` : `Zone Control A·B·C · ${clan.name} Relay Sector`,
     BATTLE_ROYALE: `Battle Royale · ${clan.name} Crucible Ring`,
+    ESCORT_CONVOY: `Escort Convoy · Shepherd Cargo Through ${clan.name}`,
   };
 
   const briefingByMode: Record<OperationType, string> = {
@@ -773,6 +802,7 @@ export function generateSeededRaidMission(params: {
       ? bossSpec.storyHook
       : `Capture Control Zones A, B, and C across ${title}. Win immediately if you hold all 3 zones at turn end, or hold strictly more zones than ${clan.name} when Turn ${template.totalTurns} ends.`,
     BATTLE_ROYALE: `The Abyssal Storm collapses inward every turn across ${title}. Stay inside the safe center, shove rivals into active storm tiles, and eliminate every enemy construct.`,
+    ESCORT_CONVOY: `Escort the armored Supply Convoy from A3 across ${title} onto an eastern Extraction Pad (Col H) before Turn ${template.totalTurns} ends! Keep the Convoy intact for +2 bonus Sunpetals.`,
   };
 
   const defaultOperationBeats: BattleStoryBeat[] = bossSpec
@@ -799,7 +829,66 @@ export function generateSeededRaidMission(params: {
           line: `Sunpetal reserves spotted on the eastern plinth in ${title}. Grab the Core and sprint back to Column A!`,
         },
       ]
+    : operationType === 'ESCORT_CONVOY'
+    ? [
+        {
+          id: `beat-convoy-${seed}`,
+          trigger: 'TURN_1',
+          speakerName: 'Vael · Hearth Quartermaster',
+          roleLabel: 'Convoy Liaison',
+          portraitType: 'VAEL',
+          line: `Keep ${clan.name} off the Supply Convoy! Shove blockers aside with Cargo Ram and guide the wagon onto Column H extraction pads.`,
+        },
+      ]
     : [];
+
+  let objectiveShift: MissionConfig['objectiveShift'];
+  if (operationType === 'ESCORT_CONVOY') {
+    objectiveShift = {
+      id: `shift-convoy-${seed}`,
+      triggerTurn: 3,
+      kind: 'CONVOY_AMBUSH_REROUTE',
+      title: 'Objective Shift · Flank Ambush & Relief Pad',
+      announcement: `${clan.name} sprang a Turn 3 roadblock ahead of the bridge! Pioneers opened an alternate northern Extract Pad at H1.`,
+      speakerName: 'Vael · Hearth Quartermaster',
+      roleLabel: 'Convoy Signal',
+      portraitType: 'VAEL',
+      openExtractCoords: [{ x: 7, y: 0 }],
+      extraSpawns: [{ unitClass: 'HOUND', x: 6, y: 1, clanId }],
+    };
+  } else if (!bossSpec && seed % 2 === 0 && operationType === 'DEFENSE') {
+    objectiveShift = {
+      id: `shift-def-convoy-${seed}`,
+      triggerTurn: 3,
+      kind: 'EMERGENCY_CONVOY_RESCUE',
+      title: 'Objective Shift · Emergency Salvage Convoy',
+      announcement: `A battered Supply Convoy entered at A4! Hold >=1 Plinth until Turn ${template.totalTurns} OR escort the Convoy onto East Extract (Col H) for immediate victory!`,
+      speakerName: 'Sora · Lynx Warden',
+      roleLabel: 'Blossom Keeper',
+      portraitType: 'SORA',
+      spawnConvoyAt: { x: 0, y: 3 },
+      openExtractCoords: [
+        { x: 7, y: 1 },
+        { x: 7, y: 4 },
+      ],
+    };
+  } else if (!bossSpec && seed % 2 === 1 && operationType === 'ASSAULT') {
+    objectiveShift = {
+      id: `shift-assault-core-${seed}`,
+      triggerTurn: 3,
+      kind: 'CORE_EJECTION_EXTRACT',
+      title: 'Objective Shift · Ejected Vault Core',
+      announcement: `Outpost tremors ejected a charged Vault Core at G3! Shatter remaining Beacons OR snatch the Core and extract west (A2 / A5)!`,
+      speakerName: 'Kael · Ailurus Strider',
+      roleLabel: 'Outrider Vanguard',
+      portraitType: 'KAEL',
+      dropFlagAt: { x: 6, y: 2 },
+      openExtractCoords: [
+        { x: 0, y: 1 },
+        { x: 0, y: 4 },
+      ],
+    };
+  }
 
   return {
     id: `${territoryId}-${seed}`,
@@ -814,6 +903,8 @@ export function generateSeededRaidMission(params: {
     startingEp: bossSpec ? Math.max(template.startingEp, 3) : template.startingEp,
     terrainRows: template.terrainRows,
     playerSpawns: template.playerSpawns,
+    escortConvoySpawn: operationType === 'ESCORT_CONVOY' ? { x: 0, y: 2 } : undefined,
+    objectiveShift,
     initialEnemies,
     reinforcements,
     clanId,

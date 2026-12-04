@@ -1,4 +1,4 @@
-import { SectorMutatorId, TerritoryNode } from '../types/game';
+import { SectorMutatorId, TerrainType, TerritoryNode } from '../types/game';
 
 export interface SectorMutatorSpec {
   id: SectorMutatorId;
@@ -88,10 +88,15 @@ export function resolveTerritoryMutatorId(
 
 export function getEffectiveAbilityRange(
   maxRange: number,
-  mutatorId?: SectorMutatorId
+  mutatorId?: SectorMutatorId,
+  attackerTerrain?: TerrainType
 ): number {
-  if (mutatorId === 'ASH_WINDS' && maxRange >= 3) {
-    return Math.max(2, maxRange - 1);
+  let effective = maxRange;
+  if (mutatorId === 'ASH_WINDS' && effective >= 3) {
+    effective = Math.max(2, effective - 1);
   }
-  return maxRange;
+  if (attackerTerrain === 'HIGH_GROUND' && maxRange >= 1) {
+    effective += 1;
+  }
+  return effective;
 }

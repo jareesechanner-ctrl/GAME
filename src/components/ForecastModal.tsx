@@ -183,6 +183,8 @@ export const ForecastModal: React.FC<ForecastModalProps> = ({
                   ? 'Beacon HP After'
                   : operationType === 'ZONE_CONTROL'
                   ? 'Squad Zones After'
+                  : operationType === 'ESCORT_CONVOY'
+                  ? 'Convoy HP After'
                   : operationType === 'CAPTURE_FLAG' || operationType === 'BATTLE_ROYALE'
                   ? 'Squad HP After'
                   : 'Plinth HP After'}

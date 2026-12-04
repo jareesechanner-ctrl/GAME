@@ -480,6 +480,54 @@ export const ADOPTION_SANCTUARY_POOL: AdoptionCandidate[] = [
     storyBlurb:
       'Decommissioned Aerie scout re-tuned with Spotter optics (+1 Max Range on ranged shots).',
   },
+  {
+    id: 'adopt-ironforge-badger',
+    name: 'Ironforge Badger',
+    pilotName: 'Rurik (Stonehide Sapper)',
+    unitClass: 'BADGER',
+    family: 'Mustelid',
+    clanId: 'STONEHIDE_BASTION',
+    voice: 'Bulwark',
+    baseHp: 9,
+    baseMove: 3,
+    baseArmor: 1,
+    costSunpetals: 3,
+    minSeason: 2,
+    storyBlurb:
+      'Chapter 2 bastion-plated sapper trained on quarry chokepoints—lays traps and withstands counterfire (+1 Armor).',
+  },
+  {
+    id: 'adopt-prism-bane-owl',
+    name: 'Prism-Bane Owl',
+    pilotName: 'Seren (Causeway Cantor)',
+    unitClass: 'OWL',
+    family: 'Avian',
+    clanId: 'DRIFT_WEAVERS',
+    voice: 'Kinetic',
+    baseHp: 8,
+    baseMove: 4,
+    baseArmor: 0,
+    costSunpetals: 3,
+    minSeason: 5,
+    storyBlurb:
+      'Chapter 3 gale-mystic honed on Shattered Causeway—adds Kinetic knockback to send armored drones off chasm ledges.',
+  },
+  {
+    id: 'adopt-great-root-mossback',
+    name: 'Great-Root Mossback',
+    pilotName: 'Warden Tovin (Ancient Keeper)',
+    unitClass: 'MOSSBACK',
+    family: 'Chelonian',
+    clanId: 'ROOTWRIGHT_GUILD',
+    voice: 'Bulwark',
+    baseHp: 12,
+    baseMove: 3,
+    baseArmor: 2,
+    costSunpetals: 4,
+    minSeason: 9,
+    storyBlurb:
+      'Chapter 4-5 elderheart sanctuary bastion with deep margin-of-safety plating built to anchor the Grand Convergence.',
+  },
 ];
 
 export function getSeasonalAdoptionCandidates(
@@ -489,10 +537,11 @@ export function getSeasonalAdoptionCandidates(
   const existingNames = new Set(kennel.map((c) => c.name));
   const eligible = ADOPTION_SANCTUARY_POOL.filter(
     (cand) => cand.minSeason <= season && !existingNames.has(cand.name)
-  );
+  ).sort((a, b) => b.minSeason - a.minSeason);
   const fallback = ADOPTION_SANCTUARY_POOL.filter((cand) => !existingNames.has(cand.name));
-  const pool = eligible.length >= 3 ? eligible : fallback.length > 0 ? fallback : ADOPTION_SANCTUARY_POOL;
-  return pool.slice(0, 3);
+  const pool =
+    eligible.length >= 3 ? eligible : fallback.length > 0 ? fallback : ADOPTION_SANCTUARY_POOL;
+  return pool.slice(0, 4);
 }
 
 export const HEARTH_ENCOUNTERS: HearthEncounterSpec[] = [

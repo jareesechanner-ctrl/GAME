@@ -3,6 +3,8 @@ import { Crosshair, Flame, Magnet, Shield, Sprout, Swords, Zap } from 'lucide-re
 import { AbilitySpec, CombatEvent, GridCoord, SectorMutatorId, Tile, Unit } from '../types/game';
 import { canTameTarget, getUnitAt } from '../utils/tactics';
 import {
+  ConvoyClassIcon,
+  ConvoySprite,
   TerrainIcon,
   UnitClassIcon,
   UnitSprite,
@@ -31,6 +33,14 @@ const TERRAIN_INFO: Record<string, { name: string; effect: string }> = {
   BLOSSOM: {
     name: 'Sunpetal Grove',
     effect: 'Grants +1 Armor cover and heals +1 HP to friendly constructs at turn start.',
+  },
+  THICKET: {
+    name: 'Briar Thicket',
+    effect: 'Dense tangled brush. Entering a Thicket costs 2 Move instead of 1, slowing advances.',
+  },
+  HIGH_GROUND: {
+    name: 'High Ground',
+    effect: 'Elevated sandstone ridge. Grants +1 Attack Range to abilities (min range unchanged).',
   },
   MONOLITH: {
     name: 'Ancient Monolith',
@@ -62,7 +72,7 @@ const TERRAIN_INFO: Record<string, { name: string; effect: string }> = {
   },
   EXTRACT_ZONE: {
     name: 'Squad Extraction Pad',
-    effect: 'Objective extraction zone. Any squad construct carrying the Core onto this pad wins immediately.',
+    effect: 'Objective extraction zone. Escorting the Supply Convoy or carrying the Vault Core onto this pad wins immediately.',
   },
   ZONE_A: {
     name: 'Control Zone A',
@@ -131,6 +141,8 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
   const unitMeta = inspectedUnit ? UNIT_ARCHETYPE_META[inspectedUnit.unitClass] : null;
   const unitTile = inspectedUnit ? tiles[inspectedUnit.y]?.[inspectedUnit.x] : null;
   const groveBonus = unitTile?.terrain === 'BLOSSOM' ? 1 : 0;
+  const onHighGround = unitTile?.terrain === 'HIGH_GROUND';
+  const onThicket = unitTile?.terrain === 'THICKET';
   const totalArmor = inspectedUnit ? inspectedUnit.armor + groveBonus : 0;
 
   return (
@@ -152,7 +164,14 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                     : 'border-[#b91c1c]'
                 }`}
               >
-                {!showVectorMode &&
+                {inspectedUnit.isConvoy ? (
+                  <div className="flex flex-col items-center justify-center gap-1 p-3">
+                    <ConvoySprite className="w-24 h-24" />
+                    <span className="text-[11px] font-mono font-semibold text-[#b45309]">
+                      Armored Caravan · Escort to East Extract
+                    </span>
+                  </div>
+                ) : !showVectorMode &&
                 !imgErrors[`${inspectedUnit.unitClass}-${inspectedUnit.isPrize ? 'P' : 'N'}-${inspectedUnit.clanId ?? 'S'}`] ? (
                   <img
                     src={getUnitPortrait(inspectedUnit)}
@@ -179,9 +198,17 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                 {/* Top-Left Stylized Class Crest */}
                 <div
                   className="absolute top-2 left-2 w-8 h-8 rounded-lg bg-[#faf6f0]/95 border border-slate-300 flex items-center justify-center shadow-xs"
-                  title={`${unitMeta.classTitle} · ${unitMeta.roleTag}`}
+                  title={
+                    inspectedUnit.isConvoy
+                      ? 'Supply Convoy · Escort Objective'
+                      : `${unitMeta.classTitle} · ${unitMeta.roleTag}`
+                  }
                 >
-                  <UnitClassIcon unitClass={inspectedUnit.unitClass} className="w-5 h-5" />
+                  {inspectedUnit.isConvoy ? (
+                    <ConvoyClassIcon className="w-5 h-5" />
+                  ) : (
+                    <UnitClassIcon unitClass={inspectedUnit.unitClass} className="w-5 h-5" />
+                  )}
                 </div>
 
                 {/* Top-Right Clan Emblem or Portrait/Icon Switch */}
@@ -194,13 +221,15 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                       <ClanEmblem clanId={inspectedUnit.clanId} className="w-5 h-5" />
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setShowVectorMode((v) => !v)}
-                    className="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-[#faf6f0]/95 hover:bg-white border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-                  >
-                    {showVectorMode ? 'Art' : 'Icon'}
-                  </button>
+                  {!inspectedUnit.isConvoy && (
+                    <button
+                      type="button"
+                      onClick={() => setShowVectorMode((v) => !v)}
+                      className="px-2 py-1 text-[11px] font-semibold text-slate-700 bg-[#faf6f0]/95 hover:bg-white border border-slate-300 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                    >
+                      {showVectorMode ? 'Art' : 'Icon'}
+                    </button>
+                  )}
                 </div>
 
                 {/* Bottom-Right Coordinate */}
@@ -218,19 +247,27 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                   </h2>
                   <span
                     className={`text-xs font-mono font-semibold shrink-0 ${
-                      inspectedUnit.faction === 'PLAYER'
+                      inspectedUnit.isConvoy
+                        ? 'text-[#b45309]'
+                        : inspectedUnit.faction === 'PLAYER'
                         ? 'text-[#3b7197]'
                         : 'text-[#b91c1c]'
                     }`}
                   >
-                    {inspectedUnit.faction === 'PLAYER' ? 'Squad' : 'Hostile'}
+                    {inspectedUnit.isConvoy
+                      ? 'Escort Convoy'
+                      : inspectedUnit.faction === 'PLAYER'
+                      ? 'Squad'
+                      : 'Hostile'}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600 mt-0.5">
                   <span>{inspectedUnit.pilotName}</span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-medium text-slate-800">{unitMeta.roleTag}</span>
+                  <span className="font-medium text-slate-800">
+                    {inspectedUnit.isConvoy ? 'Escort Target (Extract Col H)' : unitMeta.roleTag}
+                  </span>
                   {inspectedUnit.voiceLabel && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -290,7 +327,18 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                       {groveBonus > 0 ? ' (incl. +1 Grove)' : ''}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>Move: {inspectedUnit.moveRange}</span>
+                    <span>
+                      Move: {inspectedUnit.moveRange}
+                      {onThicket ? ' (Thicket)' : ''}
+                    </span>
+                    {onHighGround && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[#b45309] font-semibold">
+                          +1 Range (High Ground)
+                        </span>
+                      </>
+                    )}
                     {inspectedUnit.shielded && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -362,9 +410,11 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                     const disabled = selectedUnit.hasActed || !canAfford;
                     const effectiveMaxRange = getEffectiveAbilityRange(
                       ability.maxRange,
-                      mutatorId
+                      mutatorId,
+                      unitTile?.terrain
                     );
                     const rangeReduced = effectiveMaxRange < ability.maxRange;
+                    const rangeBoosted = effectiveMaxRange > ability.maxRange;
 
                     return (
                       <button
@@ -387,12 +437,20 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
                           </span>
                           <span className="text-xs font-mono tabular-nums text-slate-600 shrink-0">
                             {ability.epCost > 0 ? `${ability.epCost} EP` : 'Free'} ·{' '}
-                            <span className={rangeReduced ? 'text-[#c2410c] font-semibold' : ''}>
+                            <span
+                              className={
+                                rangeBoosted
+                                  ? 'text-[#b45309] font-semibold'
+                                  : rangeReduced
+                                  ? 'text-[#c2410c] font-semibold'
+                                  : ''
+                              }
+                            >
                               Rng{' '}
                               {ability.minRange === effectiveMaxRange
                                 ? effectiveMaxRange
                                 : `${ability.minRange}-${effectiveMaxRange}`}
-                              {rangeReduced ? ' (Ash)' : ''}
+                              {rangeBoosted ? ' (+1 High)' : rangeReduced ? ' (Ash)' : ''}
                             </span>
                           </span>
                         </div>

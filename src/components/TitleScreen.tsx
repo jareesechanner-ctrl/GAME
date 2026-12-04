@@ -370,6 +370,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     ? 'Assault'
                     : mission.operationType === 'CAPTURE_FLAG'
                     ? 'Capture Flag'
+                    : mission.operationType === 'ESCORT_CONVOY'
+                    ? 'Escort Convoy'
                     : mission.operationType === 'ZONE_CONTROL'
                     ? 'Zone Control'
                     : mission.operationType === 'BATTLE_ROYALE'
@@ -400,8 +402,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       </div>
                     </div>
                     <div className="p-4 flex-1">
-                      <div className="text-xs font-mono text-slate-500 mb-1">
-                        {mission.sectorCode} · {modeLabel}
+                      <div className="text-xs font-mono text-slate-500 mb-1 flex items-center justify-between gap-2">
+                        <span>
+                          {mission.sectorCode} · {modeLabel}
+                        </span>
+                        {mission.objectiveShift && (
+                          <span className="text-[#b45309] font-semibold">Shift T{mission.objectiveShift.triggerTurn}</span>
+                        )}
                       </div>
                       <div className="font-display text-base font-bold text-slate-900 mb-1">
                         {mission.title}
