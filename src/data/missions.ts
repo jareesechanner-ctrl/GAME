@@ -1529,12 +1529,12 @@ export const MISSIONS: MissionConfig[] = [
     startingEp: 2,
     clanId: 'CINDER_PACK',
     terrainRows: [
-      '....XX..',
-      '..TTT...',
+      '...HXXHH',
+      '..TTTX.H',
       '.S...T..',
-      '..TT....',
-      '....T.M.',
-      '....XX..',
+      '..TT.X..',
+      '....X.MH',
+      '.H..XX.H',
     ],
     playerSpawns: [
       {
