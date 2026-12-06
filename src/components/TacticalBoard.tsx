@@ -346,6 +346,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   const mesh = hex ? causewayHex(tile) : null;
                   const reachable = isReachable(x, y);
                   const targetable = isTargetable(x, y);
+                  const moveDestination = Boolean(mesh && reachable && !targetable);
                   const isSelected = unit && unit.id === selectedUnitId;
                   const isHovered = hoveredCoord?.x === x && hoveredCoord?.y === y;
                   const isEnemyActing = unit && unit.id === activeEnemyActingId;
@@ -486,6 +487,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       key={`${x}-${y}`}
                       type="button"
                       data-tile-coord={`${x}-${y}`}
+                      data-move-destination={moveDestination ? true : undefined}
                       style={mesh ? {
                         position: 'absolute',
                         left: `${mesh.left / boardWidth * 100}%`,
@@ -510,7 +512,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         tile.hazardWarning ? `, hazard ${tile.hazardWarning.toLowerCase()}` : ''
                       }${
                         unit ? `, ${unit.name}, ${unit.hp} of ${unit.maxHp} HP` : ''
-                      }${tilePreview ? `, Preview: ${tilePreview.headline}` : ''}${
+                      }${moveDestination ? ', available move destination' : ''}${tilePreview ? `, Preview: ${tilePreview.headline}` : ''}${
                         activeMovePreview && activeMovePreview.targets.length > 0
                           ? `, ${activeMovePreview.targets.length} targets in range after move`
                           : ''
@@ -532,7 +534,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       }`}
                     >
                       {/* High-Visibility Keyboard & Hover Cursor Reticle */}
-                      {isHovered && (
+                      {isHovered && !mesh && (
                         <div
                           aria-hidden="true"
                           className="absolute inset-0.5 rounded-sm border-2 border-white/90 shadow-[0_0_0_1px_rgba(15,23,42,0.75)] pointer-events-none z-25"
@@ -553,14 +555,22 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       {/* Sector Mutator Multi-Turn Hazard Warning Overlays */}
                       {mesh && (
                         <>
-                          {(isSelected || targetable || reachable || isThreatened || isHovered) && (
+                          {(isSelected || targetable || moveDestination || isThreatened || isHovered) && (
                             <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none z-10"
                               viewBox="0 0 100 100" preserveAspectRatio="none">
+                              <polygon points={mesh.outline} fill="none" stroke="#173339" strokeWidth="5" />
                               <polygon points={mesh.outline}
-                                fill={targetable ? '#dd713034' : isSelected || isHovered ? '#42b8d329' : 'none'}
-                                stroke={isThreatened ? '#dd573d' : targetable ? '#f38a40' : '#29abc6'}
-                                strokeDasharray={isThreatened || (reachable && !isSelected) ? '7 5' : undefined}
-                                strokeWidth={isSelected || targetable || isHovered ? 4 : 2.5} />
+                                fill={targetable ? '#d467344d' : moveDestination ? '#1ea9d159' : 'none'}
+                                stroke={targetable ? '#ffac64' : isHovered ? '#fff4d5' : '#80e2f1'}
+                                strokeWidth={isSelected || targetable || isHovered ? 4 : 3} />
+                              {moveDestination && (
+                                <path d="M44 49l6 8 6-8 M44 39l6 8 6-8" fill="none"
+                                  stroke="#e4fbff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+                              )}
+                              {isThreatened && (
+                                <polygon points={mesh.outline} fill="none" stroke="#ff775f"
+                                  strokeDasharray="7 5" strokeWidth="3.5" />
+                              )}
                             </svg>
                           )}
                           {tile.terrain === 'MONOLITH' && (
