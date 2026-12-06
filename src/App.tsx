@@ -4862,7 +4862,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
+      <main className={`flex-1 w-full mx-auto px-4 sm:px-6 py-5 ${activeMission.hexGrid ? 'max-w-[1680px]' : 'max-w-7xl'}`}>
         <BattleGuideBanner
           isPrebase={screenState === 'PREBASE'}
           activeDrill={runMode === 'DRILL' ? activeDrill : null}
@@ -4891,8 +4891,8 @@ export default function App() {
           remainingFp={prebasePlan.fortificationBudget - prebasePlan.spentPoints}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-8">
+        <div className={`grid grid-cols-1 gap-5 items-start ${activeMission.hexGrid ? 'lg:grid-cols-[minmax(0,1fr)_minmax(290px,26%)]' : 'lg:grid-cols-12'}`}>
+          <div className={activeMission.hexGrid ? 'min-w-0' : 'lg:col-span-8'}>
             <TacticalBoard
               tiles={tiles}
               units={units}
@@ -4945,7 +4945,7 @@ export default function App() {
             />
           </div>
 
-          <div className="lg:col-span-4">
+          <div className={activeMission.hexGrid ? 'min-w-0' : 'lg:col-span-4'}>
             {screenState === 'PREBASE' ? (
               <PrebaseSetupPanel
                 plan={prebasePlan}
