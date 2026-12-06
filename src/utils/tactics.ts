@@ -16,6 +16,7 @@ import {
 } from '../types/game';
 import { getEffectiveAbilityRange } from '../data/mutators';
 import { createSeededRng } from './rng';
+import { boardDistance, boardNeighbors, hexPushVector, isHexBoard, stepOnBoard } from './boardGeometry';
 import { resolveTerrainTarget } from './environmentDrill';
 
 export interface BanterCue {
@@ -127,6 +128,7 @@ export function buildGridFromMission(mission: MissionConfig): Tile[][] {
     updateBattleRoyaleStormTiles(grid, 1);
   }
 
+  if (mission.hexGrid && grid[0]?.[0]) grid[0][0].hex = true;
   return grid;
 }
 
@@ -256,12 +258,7 @@ export function getReachableTiles(
   bestDist.set(`${unit.x},${unit.y}`, 0);
 
   const reachableMap = new Map<string, GridCoord>();
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
+  const hex = isHexBoard(tiles);
 
   while (queue.length > 0) {
     queue.sort((a, b) => a.dist - b.dist);
@@ -274,9 +271,7 @@ export function getReachableTiles(
     }
     if (cur.dist >= unit.moveRange) continue;
 
-    for (const [dx, dy] of dirs) {
-      const nx = cur.x + dx;
-      const ny = cur.y + dy;
+    for (const { x: nx, y: ny } of boardNeighbors(hex, cur.x, cur.y)) {
       if (!inBounds(nx, ny)) continue;
       const nextTile = tiles[ny][nx];
       if (!isWalkableTerrain(nextTile.terrain)) continue;
@@ -317,7 +312,7 @@ export function getTargetableTiles(
   const targets: GridCoord[] = [];
   for (let y = 0; y < GRID_ROWS; y++) {
     for (let x = 0; x < GRID_COLS; x++) {
-      const d = manhattan(unit.x, unit.y, x, y);
+      const d = boardDistance(isHexBoard(tiles), unit.x, unit.y, x, y);
       if (d < ability.minRange || d > effMaxRange) continue;
 
       const occupant = getUnitAt(units, x, y);
@@ -355,8 +350,10 @@ export function computePushVector(
   fromX: number,
   fromY: number,
   toX: number,
-  toY: number
+  toY: number,
+  hex = false
 ): GridCoord {
+  if (hex) return hexPushVector(fromX, fromY, toX, toY);
   const dx = toX - fromX;
   const dy = toY - fromY;
   if (Math.abs(dx) >= Math.abs(dy)) {
@@ -369,9 +366,10 @@ export function computePullVector(
   fromX: number,
   fromY: number,
   toX: number,
-  toY: number
+  toY: number,
+  hex = false
 ): GridCoord {
-  const push = computePushVector(fromX, fromY, toX, toY);
+  const push = computePushVector(fromX, fromY, toX, toY, hex);
   return { x: -push.x, y: -push.y };
 }
 
@@ -402,10 +400,10 @@ export function previewPush(
 ): PushPreview {
   let curX = target.x;
   let curY = target.y;
+  const hex = isHexBoard(tiles);
 
   for (let step = 0; step < distance; step++) {
-    const nx = curX + dx;
-    const ny = curY + dy;
+    const { x: nx, y: ny } = stepOnBoard(hex, curX, curY, dx, dy);
 
     if (!inBounds(nx, ny)) {
       return {
@@ -824,16 +822,7 @@ export function detonateVolatilePod(
       tone: 'objective',
     });
 
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ];
-
-    for (const [dx, dy] of dirs) {
-      const nx = pod.x + dx;
-      const ny = pod.y + dy;
+    for (const { x: nx, y: ny } of boardNeighbors(isHexBoard(tiles), pod.x, pod.y)) {
       if (!inBounds(nx, ny)) continue;
 
       const nTile = tiles[ny][nx];
@@ -903,7 +892,8 @@ export function detonateVolatilePod(
         }
 
         if (adjUnit.hp > 0) {
-          const pushRes = previewPush(adjUnit, dx, dy, 1, tiles, units);
+          const direction = computePushVector(pod.x, pod.y, nx, ny, isHexBoard(tiles));
+          const pushRes = previewPush(adjUnit, direction.x, direction.y, 1, tiles, units);
           const movedX = pushRes.finalX - adjUnit.x;
           const movedY = pushRes.finalY - adjUnit.y;
           if (pushRes.instantKill) {
@@ -1058,15 +1048,7 @@ export function resolvePlayerAbility(
     didHeal = true;
     const targetCoords: GridCoord[] = [{ x: targetX, y: targetY }];
     if (ability.aoeHealShield) {
-      const cardinals = [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ];
-      for (const [dx, dy] of cardinals) {
-        const nx = attacker.x + dx;
-        const ny = attacker.y + dy;
+      for (const { x: nx, y: ny } of boardNeighbors(isHexBoard(tiles), attacker.x, attacker.y)) {
         if (inBounds(nx, ny) && !targetCoords.some((c) => c.x === nx && c.y === ny)) {
           targetCoords.push({ x: nx, y: ny });
         }
@@ -1263,8 +1245,8 @@ export function resolvePlayerAbility(
 
   if (target.hp > 0 && displacementDist > 0) {
     const vec = ability.pullDistance
-      ? computePullVector(attacker.x, attacker.y, target.x, target.y)
-      : computePushVector(attacker.x, attacker.y, target.x, target.y);
+      ? computePullVector(attacker.x, attacker.y, target.x, target.y, isHexBoard(tiles))
+      : computePushVector(attacker.x, attacker.y, target.x, target.y, isHexBoard(tiles));
 
     const pushRes = previewPush(
       target,
@@ -1492,15 +1474,8 @@ export function resolvePlayerAbility(
 
   // Optional Whirlwind Cleave AoE hit on remaining enemies adjacent to attacker
   if (ability.aoeAdjacentCaster) {
-    const dirs = [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ];
-    for (const [dx, dy] of dirs) {
-      const nx = attacker.x + dx;
-      const ny = attacker.y + dy;
+    const hex = isHexBoard(tiles);
+    for (const { x: nx, y: ny } of boardNeighbors(hex, attacker.x, attacker.y)) {
       if (!inBounds(nx, ny) || (nx === targetX && ny === targetY)) continue;
       const sweepTarget = getUnitAt(units, nx, ny);
       if (sweepTarget && sweepTarget.faction === 'ENEMY' && sweepTarget.hp > 0) {
@@ -1520,7 +1495,8 @@ export function resolvePlayerAbility(
           tone: 'player',
         });
         if (sweepTarget.hp > 0 && ability.pushDistance > 0) {
-          const pushRes = previewPush(sweepTarget, dx, dy, ability.pushDistance, tiles, units);
+          const direction = computePushVector(attacker.x, attacker.y, nx, ny, hex);
+          const pushRes = previewPush(sweepTarget, direction.x, direction.y, ability.pushDistance, tiles, units);
           const mX = pushRes.finalX - sweepTarget.x;
           const mY = pushRes.finalY - sweepTarget.y;
           sweepTarget.x = pushRes.finalX;
@@ -2069,7 +2045,7 @@ export function findBoardComboHighlights(
     ];
 
     for (const ab of player.abilities) {
-      if (ab.epCost > ep || ab.placeTrap || ab.healAmount) continue;
+      if (ab.epCost > ep || ab.placeTrap || ab.healAmount || ab.environmentEffect) continue;
 
       // 1. Check enemies for collision / chasm / trap / marked synergies
       for (const enemy of unitsIn) {
@@ -2083,7 +2059,7 @@ export function findBoardComboHighlights(
             mutatorId,
             tilesIn[pos.y]?.[pos.x]?.terrain
           );
-          const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
+          const d = boardDistance(isHexBoard(tilesIn), pos.x, pos.y, enemy.x, enemy.y);
           if (d >= ab.minRange && d <= effMax) {
             canReach = true;
             sampleOrigin = pos;
@@ -2101,11 +2077,11 @@ export function findBoardComboHighlights(
               mutatorId,
               tilesIn[pos.y]?.[pos.x]?.terrain
             );
-            const d = manhattan(pos.x, pos.y, enemy.x, enemy.y);
+            const d = boardDistance(isHexBoard(tilesIn), pos.x, pos.y, enemy.x, enemy.y);
             if (d < ab.minRange || d > effMax) continue;
             const vec = isPull
-              ? computePullVector(pos.x, pos.y, enemy.x, enemy.y)
-              : computePushVector(pos.x, pos.y, enemy.x, enemy.y);
+              ? computePullVector(pos.x, pos.y, enemy.x, enemy.y, isHexBoard(tilesIn))
+              : computePushVector(pos.x, pos.y, enemy.x, enemy.y, isHexBoard(tilesIn));
             const pushRes = previewPush(enemy, vec.x, vec.y, dist, tilesIn, unitsIn);
             const destTile = tilesIn[pushRes.finalY]?.[pushRes.finalX];
 
@@ -2214,21 +2190,13 @@ export function findBoardComboHighlights(
               mutatorId,
               tilesIn[pos.y]?.[pos.x]?.terrain
             );
-            const d = manhattan(pos.x, pos.y, px, py);
+            const d = boardDistance(isHexBoard(tilesIn), pos.x, pos.y, px, py);
             return d >= ab.minRange && d <= effMax;
           });
           if (!reachableByPlayer) continue;
 
-          const dirs = [
-            [1, 0],
-            [-1, 0],
-            [0, 1],
-            [0, -1],
-          ];
           let blastTargets = 0;
-          for (const [dx, dy] of dirs) {
-            const ax = px + dx;
-            const ay = py + dy;
+          for (const { x: ax, y: ay } of boardNeighbors(isHexBoard(tilesIn), px, py)) {
             if (!inBounds(ax, ay)) continue;
             const occ = getUnitAt(unitsIn, ax, ay);
             if (occ && occ.faction === 'ENEMY') blastTargets++;
@@ -2717,7 +2685,7 @@ export function executeSingleEnemyIntent(
 
         const activePush = pt.isSplash ? 0 : pushDistance;
         if (occupant.hp > 0 && activePush > 0) {
-          const vec = computePushVector(enemy.x, enemy.y, occupant.x, occupant.y);
+          const vec = computePushVector(enemy.x, enemy.y, occupant.x, occupant.y, isHexBoard(tiles));
           const pushRes = previewPush(occupant, vec.x, vec.y, activePush, tiles, units);
           occupant.x = pushRes.finalX;
           occupant.y = pushRes.finalY;
@@ -3081,6 +3049,7 @@ export function moveAndTelegraphEnemies(
   mutatorId?: SectorMutatorId
 ): Unit[] {
   const units = unitsIn.map((u) => ({ ...u, rooted: false }));
+  const hex = isHexBoard(tiles);
 
   const shrines: Array<GridCoord & { hp: number }> = [];
   const zonesToContest: GridCoord[] = [];
@@ -3182,15 +3151,15 @@ export function moveAndTelegraphEnemies(
           : 0;
       const flagGuardBonus =
         operationType === 'CAPTURE_FLAG' && flagCoord
-          ? Math.max(0, 14 - manhattan(pos.x, pos.y, flagCoord.x, flagCoord.y) * 3)
+          ? Math.max(0, 14 - boardDistance(hex, pos.x, pos.y, flagCoord.x, flagCoord.y) * 3)
           : 0;
       const convoyInterceptBonus =
         operationType === 'ESCORT_CONVOY' && convoyUnit
-          ? Math.max(0, 16 - manhattan(pos.x, pos.y, convoyUnit.x + 1, convoyUnit.y) * 3)
+          ? Math.max(0, 16 - boardDistance(hex, pos.x, pos.y, convoyUnit.x + 1, convoyUnit.y) * 3)
           : 0;
 
       const minPlayerDist = playerUnits.reduce(
-        (acc, pu) => Math.min(acc, manhattan(pos.x, pos.y, pu.x, pu.y)),
+        (acc, pu) => Math.min(acc, boardDistance(hex, pos.x, pos.y, pu.x, pu.y)),
         99
       );
       const retreatBonus =
@@ -3202,7 +3171,7 @@ export function moveAndTelegraphEnemies(
 
       // Check if any target is in attack range from pos
       for (const tgt of allTargets) {
-        const dist = manhattan(pos.x, pos.y, tgt.x, tgt.y);
+        const dist = boardDistance(hex, pos.x, pos.y, tgt.x, tgt.y);
         if (dist >= ability.minRange && dist <= effAbilityMaxRange) {
           const score =
             100 * tgt.priority +
@@ -3213,7 +3182,7 @@ export function moveAndTelegraphEnemies(
             flagGuardBonus +
             convoyInterceptBonus +
             stormPenalty -
-            manhattan(enemy.x, enemy.y, pos.x, pos.y);
+            boardDistance(hex, enemy.x, enemy.y, pos.x, pos.y);
           if (score > bestScore) {
             bestScore = score;
             bestPos = pos;
@@ -3231,11 +3200,11 @@ export function moveAndTelegraphEnemies(
       // Otherwise move closer to nearest target or contested zone
       if (bestScore < 50) {
         for (const tgt of allTargets) {
-          const distToTarget = manhattan(pos.x, pos.y, tgt.x, tgt.y);
+          const distToTarget = boardDistance(hex, pos.x, pos.y, tgt.x, tgt.y);
           const distToZone =
             operationType === 'ZONE_CONTROL' && zonesToContest.length > 0
               ? zonesToContest.reduce(
-                  (acc, z) => Math.min(acc, manhattan(pos.x, pos.y, z.x, z.y)),
+                  (acc, z) => Math.min(acc, boardDistance(hex, pos.x, pos.y, z.x, z.y)),
                   99
                 )
               : 0;

@@ -192,6 +192,7 @@ export interface Tile {
   hazardWarning?: TileHazardWarning;
   tempRiftOpened?: boolean;
   fireTurns?: number;
+  hex?: true;
   trap?: TrapType;
   trapOwner?: Faction;
 }
@@ -285,6 +286,7 @@ export interface MissionConfig {
   briefing: string;
   operationType?: OperationType;
   terrainTemplateId?: string;
+  hexGrid?: true;
   mutatorId?: SectorMutatorId;
   totalTurns: number;
   startingEp: number;

@@ -1518,9 +1518,10 @@ export const MISSIONS: MissionConfig[] = [
   },
   {
     id: 'causeway-firebreak',
+    hexGrid: true,
     sectorCode: 'Skirmish',
     title: 'Causeway Firebreak',
-    subtitle: 'Use stone and wildfire to protect the Sanctuary Plinth',
+    subtitle: 'Use stone and wildfire to defend the Sanctuary Plinth on a hex grid',
     briefing: 'Raise a barrier behind a foe and use Kinetic Ram for collision damage. Ignite thicket with the Lantern Badger, then spread the fire one tile east with Kestrel. Fire harms both sides at the end of the round.',
     operationType: 'DEFENSE',
     terrainTemplateId: 'shattered-causeway',

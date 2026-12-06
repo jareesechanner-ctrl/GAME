@@ -1,3 +1,4 @@
+import { isHexBoard, stepOnBoard } from '../utils/boardGeometry';
 import React from 'react';
 import { Compass, Crosshair, MessageSquare, Shield, Skull } from 'lucide-react';
 import {
@@ -119,6 +120,12 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   const [mapImgError, setMapImgError] = React.useState(false);
   const [tokenView, setTokenView] = React.useState<'PORTRAIT' | 'ICON'>('PORTRAIT');
   const [combosEnabled, setCombosEnabled] = React.useState(true);
+  const hex = isHexBoard(tiles);
+  const boardWidth = (GRID_COLS + (hex ? 0.5 : 0)) * 100;
+  const rowPitch = hex ? 75 : 100;
+  const boardHeight = (GRID_ROWS - 1) * rowPitch + 100;
+  const centerX = (x: number, y: number) => x * 100 + 50 + (hex && y % 2 !== 0 ? 50 : 0);
+  const centerY = (y: number) => y * rowPitch + 50;
   const selectedUnit = units.find((u) => u.id === selectedUnitId) ?? null;
 
   const battlemap = getBattlemapForMission(terrainTemplateId, operationType, missionId);
@@ -136,8 +143,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   // Compute push or pull preview when hovering a targetable enemy with a displacement ability
   let pushPreviewData: {
     target: Unit;
-    dx: number;
-    dy: number;
+    arrowX: number;
+    arrowY: number;
     finalX: number;
     finalY: number;
     label: string;
@@ -165,8 +172,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
     const targetUnit = getUnitAt(units, hoveredCoord.x, hoveredCoord.y);
     if (targetUnit && targetUnit.faction === 'ENEMY') {
       const vec = isPullPreview
-        ? computePullVector(selectedUnit.x, selectedUnit.y, targetUnit.x, targetUnit.y)
-        : computePushVector(selectedUnit.x, selectedUnit.y, targetUnit.x, targetUnit.y);
+        ? computePullVector(selectedUnit.x, selectedUnit.y, targetUnit.x, targetUnit.y, hex)
+        : computePushVector(selectedUnit.x, selectedUnit.y, targetUnit.x, targetUnit.y, hex);
       const res = previewPush(targetUnit, vec.x, vec.y, dispDist, tiles, units);
       let label = isPullPreview ? 'Pull' : 'Push';
 
@@ -191,10 +198,15 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
       else if (res.collisionType === 'EDGE' || res.collisionType === 'SHRINE') {
         label = 'Slam +1';
       }
+      const arrow = hex
+        ? res.collisionCoord ?? (res.collisionType === 'EDGE'
+          ? stepOnBoard(hex, res.finalX, res.finalY, vec.x, vec.y)
+          : { x: res.finalX, y: res.finalY })
+        : stepOnBoard(false, targetUnit.x, targetUnit.y, vec.x, vec.y);
       pushPreviewData = {
         target: targetUnit,
-        dx: vec.x,
-        dy: vec.y,
+        arrowX: arrow.x,
+        arrowY: arrow.y,
         finalX: res.finalX,
         finalY: res.finalY,
         label,
@@ -258,7 +270,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
       >
         {/* Top Stone Coordinate Bezel */}
         <div className="flex items-center justify-between pl-6 pr-1 mb-1.5">
-          <div className="flex-1 grid grid-cols-8 gap-0">
+          <div className="flex-1 grid grid-cols-8 gap-0" style={hex ? { marginRight: '5.88%' } : undefined}>
             {Array.from({ length: GRID_COLS }).map((_, x) => (
               <div
                 key={x}
@@ -272,10 +284,11 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
         <div className="flex items-stretch gap-1.5">
           {/* Left Row Coordinate Strip (1–6) */}
-          <div className="w-4 sm:w-5 grid grid-rows-6 gap-0 shrink-0 py-0.5">
+          <div className="relative w-4 sm:w-5 grid grid-rows-6 gap-0 shrink-0 py-0.5">
             {Array.from({ length: GRID_ROWS }).map((_, y) => (
               <div
                 key={y}
+                style={hex ? { position: 'absolute', left: 0, right: 0, top: `${centerY(y) / boardHeight * 100}%`, transform: 'translateY(-50%)' } : undefined}
                 className="flex items-center justify-center text-[10px] font-mono font-semibold tabular-nums text-slate-300/85"
               >
                 {y + 1}
@@ -315,10 +328,11 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
             {/* 8x6 Tactical Grid Overlaid Directly on Map Artwork */}
             <div
-              className="relative grid grid-cols-8 gap-0"
+              className={hex ? 'relative' : 'relative grid grid-cols-8 gap-0'}
+              style={hex ? { aspectRatio: `${boardWidth} / ${boardHeight}` } : undefined}
               role="grid"
               data-board-grid="true"
-              aria-label="Tactical battlefield grid"
+              aria-label={hex ? 'Tactical battlefield hex grid' : 'Tactical battlefield grid'}
             >
               {tiles.map((row, y) =>
                 row.map((tile, x) => {
@@ -465,6 +479,15 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       key={`${x}-${y}`}
                       type="button"
                       data-tile-coord={`${x}-${y}`}
+                      style={hex ? {
+                        position: 'absolute',
+                        left: `${(centerX(x, y) - 50) / boardWidth * 100}%`,
+                        top: `${(centerY(y) - 50) / boardHeight * 100}%`,
+                        width: `${100 / boardWidth * 100}%`,
+                        height: `${100 / boardHeight * 100}%`,
+                        minHeight: 0,
+                        clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)',
+                      } : undefined}
                       onClick={() => onTileClick(x, y)}
                       onMouseEnter={() => onTileHover({ x, y })}
                       onMouseLeave={() => onTileHover(null)}
@@ -482,7 +505,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                           ? `, ${activeMovePreview.targets.length} targets in range after move`
                           : ''
                       }`}
-                      className={`relative aspect-square min-h-[54px] sm:min-h-[68px] lg:min-h-[78px] transition-all duration-150 flex flex-col items-center justify-center p-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#38bdf8] ${terrainSurface} ${
+                      className={`${hex ? '' : 'relative aspect-square min-h-[54px] sm:min-h-[68px] lg:min-h-[78px]'} transition-all duration-150 flex flex-col items-center justify-center p-1 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#38bdf8] ${terrainSurface} ${
                         isSelected
                           ? 'ring-2 ring-inset ring-[#38bdf8] bg-[#0ea5e9]/20 z-10'
                           : ''
@@ -518,6 +541,14 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         )}
 
                       {/* Sector Mutator Multi-Turn Hazard Warning Overlays */}
+                      {hex && (
+                        <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                          viewBox="0 0 100 100" preserveAspectRatio="none">
+                          <path d="M50 2 L98 26 V74 L50 98 L2 74 V26 Z" fill="none"
+                            stroke={isSelected ? '#38bdf8' : targetable ? '#fb923c' : reachable ? '#7dd3fc' : '#273647'}
+                            strokeWidth={isSelected || targetable || reachable ? 3 : 1.5} />
+                        </svg>
+                      )}
                       {!!tile.fireTurns && (
                         <>
                           <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#fb923c] bg-[#ea580c]/25 pointer-events-none z-10" />
@@ -1441,7 +1472,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
             {/* SVG Overlay for Enemy Telegraphed Attack Vectors, Push Preview Arrows & Live Combat VFX */}
             <svg
-              viewBox={`0 0 ${GRID_COLS * 100} ${GRID_ROWS * 100}`}
+              viewBox={`0 0 ${boardWidth} ${boardHeight}`}
               className="absolute inset-0 w-full h-full pointer-events-none z-20"
               preserveAspectRatio="none"
             >
@@ -1480,10 +1511,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
               {units.map((u) => {
                 if (u.hp <= 0 || u.faction !== 'ENEMY' || !u.intent) return null;
-                const x1 = u.x * 100 + 50;
-                const y1 = u.y * 100 + 50;
-                const x2 = u.intent.targetX * 100 + 50;
-                const y2 = u.intent.targetY * 100 + 50;
+                const x1 = centerX(u.x, u.y);
+                const y1 = centerY(u.y);
+                const x2 = centerX(u.intent.targetX, u.intent.targetY);
+                const y2 = centerY(u.intent.targetY);
 
                 return (
                   <g key={`intent-${u.id}`}>
@@ -1504,8 +1535,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         key={`splash-${u.id}-${sIdx}`}
                         x1={x2}
                         y1={y2}
-                        x2={sc.x * 100 + 50}
-                        y2={sc.y * 100 + 50}
+                        x2={centerX(sc.x, sc.y)}
+                        y2={centerY(sc.y)}
                         stroke="#f97316"
                         strokeWidth="2.5"
                         strokeDasharray="5 5"
@@ -1522,10 +1553,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                 return (
                   <line
                     key={`combo-${combo.x}-${combo.y}`}
-                    x1={combo.x * 100 + 50}
-                    y1={combo.y * 100 + 50}
-                    x2={combo.hazardX * 100 + 50}
-                    y2={combo.hazardY * 100 + 50}
+                    x1={centerX(combo.x, combo.y)}
+                    y1={centerY(combo.y)}
+                    x2={centerX(combo.hazardX!, combo.hazardY!)}
+                    y2={centerY(combo.hazardY!)}
                     stroke={combo.kind === 'LETHAL' ? '#ef4444' : '#f59e0b'}
                     strokeWidth="3.2"
                     strokeDasharray="6 4"
@@ -1540,10 +1571,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                 moveTilePreview.targets.map((tgt) => (
                   <line
                     key={`mv-tgt-${tgt.x}-${tgt.y}`}
-                    x1={moveTilePreview.moveX * 100 + 50}
-                    y1={moveTilePreview.moveY * 100 + 50}
-                    x2={tgt.x * 100 + 50}
-                    y2={tgt.y * 100 + 50}
+                    x1={centerX(moveTilePreview.moveX, moveTilePreview.moveY)}
+                    y1={centerY(moveTilePreview.moveY)}
+                    x2={centerX(tgt.x, tgt.y)}
+                    y2={centerY(tgt.y)}
                     stroke={tgt.isLethal ? '#ef4444' : '#f59e0b'}
                     strokeWidth="3.6"
                     strokeDasharray="7 4"
@@ -1553,10 +1584,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
               {pushPreviewData && (
                 <line
-                  x1={pushPreviewData.target.x * 100 + 50}
-                  y1={pushPreviewData.target.y * 100 + 50}
-                  x2={(pushPreviewData.target.x + pushPreviewData.dx) * 100 + 50}
-                  y2={(pushPreviewData.target.y + pushPreviewData.dy) * 100 + 50}
+                  x1={centerX(pushPreviewData.target.x, pushPreviewData.target.y)}
+                  y1={centerY(pushPreviewData.target.y)}
+                  x2={centerX(pushPreviewData.arrowX, pushPreviewData.arrowY)}
+                  y2={centerY(pushPreviewData.arrowY)}
                   stroke="#fb923c"
                   strokeWidth="4.8"
                   markerEnd="url(#push-arrow)"
@@ -1565,10 +1596,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
 
               {/* Live Combat VFX Bursts */}
               {vfxList.map((vfx) => {
-                const x1 = vfx.fromX * 100 + 50;
-                const y1 = vfx.fromY * 100 + 50;
-                const x2 = vfx.toX * 100 + 50;
-                const y2 = vfx.toY * 100 + 50;
+                const x1 = centerX(vfx.fromX, vfx.fromY);
+                const y1 = centerY(vfx.fromY);
+                const x2 = centerX(vfx.toX, vfx.toY);
+                const y2 = centerY(vfx.toY);
                 const strokeColor =
                   vfx.color ??
                   (vfx.kind === 'HEAL'
@@ -1679,7 +1710,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
             <Compass className="w-3 h-3 text-[#fb923c]" />
             <span>{battlemap.label}</span>
           </span>
-          <span>8×6 Basin Sector Grid</span>
+          <span>{hex ? '8×6 Hex Battlefield' : '8×6 Basin Sector Grid'}</span>
         </div>
       </div>
 
