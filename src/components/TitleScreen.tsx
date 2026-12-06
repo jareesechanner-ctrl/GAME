@@ -1,4 +1,3 @@
-import { EnvironmentDrill } from './EnvironmentDrill';
 import React, { useState } from 'react';
 import { Shield, Swords, Compass, ArrowRight, RotateCcw } from 'lucide-react';
 import { Difficulty, MissionConfig } from '../types/game';
@@ -49,7 +48,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenTrialMode,
   onStartSkirmish,
 }) => {
-  const [drillOpen, setDrillOpen] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
   const [img1Error, setImg1Error] = useState(false);
   const [img2Error, setImg2Error] = useState(false);
@@ -59,8 +57,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const selectedMission: MissionConfig =
     MISSIONS.find((m) => m.id === selectedMissionId) ?? MISSIONS[0];
   const savedTimeLabel = formatSavedTimestamp(savedAt);
-
-  if (drillOpen) return <EnvironmentDrill onBack={() => setDrillOpen(false)} />;
 
   return (
     <div className="min-h-screen bg-[#f5efe6] text-slate-900 flex flex-col">
@@ -163,14 +159,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       className="px-4 py-3 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:border-[#3b7197] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Trial Mode
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setDrillOpen(true)}
-                      className="px-4 py-3 text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:border-[#1b4332] rounded-lg transition-colors"
-                    >
-                      Environmental Combat Drill
                     </button>
                   </div>
 
