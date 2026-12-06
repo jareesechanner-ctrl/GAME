@@ -3046,7 +3046,8 @@ export function moveAndTelegraphEnemies(
   trapEventsOut?: CombatEvent[],
   trapBanterOut?: BanterCue[],
   operationType: OperationType = 'DEFENSE',
-  mutatorId?: SectorMutatorId
+  mutatorId?: SectorMutatorId,
+  holdStartingPositions = false
 ): Unit[] {
   const units = unitsIn.map((u) => ({ ...u, rooted: false }));
   const hex = isHexBoard(tiles);
@@ -3109,7 +3110,7 @@ export function moveAndTelegraphEnemies(
 
     const reachable = [
       { x: enemy.x, y: enemy.y },
-      ...getReachableTiles({ ...enemy, hasMoved: false }, tiles, units),
+      ...(holdStartingPositions ? [] : getReachableTiles({ ...enemy, hasMoved: false }, tiles, units)),
     ];
 
     const isArtilleryRetreater =

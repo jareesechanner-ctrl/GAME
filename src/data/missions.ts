@@ -1520,25 +1520,25 @@ export const MISSIONS: MissionConfig[] = [
     id: 'causeway-firebreak',
     hexGrid: true,
     sectorCode: 'Skirmish',
-    title: 'Causeway Firebreak',
-    subtitle: 'Use stone and wildfire to defend the Sanctuary Plinth on a hex grid',
+    title: 'Aqueduct Ford',
+    subtitle: 'Hold the Plinth and the stepping-stone crossing',
     briefing: 'Raise a barrier behind a foe and use Kinetic Ram for collision damage. Ignite thicket with the Lantern Badger, then spread the fire one tile east with Kestrel. Fire harms both sides at the end of the round.',
     operationType: 'DEFENSE',
-    terrainTemplateId: 'shattered-causeway',
+    terrainTemplateId: 'aqueduct-ford',
     totalTurns: 5,
     startingEp: 2,
     clanId: 'CINDER_PACK',
     terrainRows: [
-      '...HXXHH',
-      '..TTTX.H',
-      '.S...T..',
-      '..TT.X..',
-      '....X.MH',
-      '.H..XX.H',
+      'TTTXXHHH',
+      'TTTXXHHH',
+      'TTTXXHHH',
+      'TTTXX.HH',
+      '.S.....H',
+      '...XX.HH',
     ],
     playerSpawns: [
       {
-        unitClass: 'AILURUS', x: 2, y: 2,
+        unitClass: 'AILURUS', x: 2, y: 4,
         extraAbility: {
           id: 'raise-barrier', name: 'Raise Barrier', damage: 0, pushDistance: 0,
           minRange: 1, maxRange: 3, epCost: 0, environmentEffect: 'BARRIER',
@@ -1546,7 +1546,7 @@ export const MISSIONS: MissionConfig[] = [
         },
       },
       {
-        unitClass: 'BADGER', x: 1, y: 1,
+        unitClass: 'BADGER', x: 1, y: 3,
         extraAbility: {
           id: 'ignite-thicket', name: 'Ignite', damage: 0, pushDistance: 0,
           minRange: 1, maxRange: 3, epCost: 0, environmentEffect: 'IGNITE',
@@ -1554,7 +1554,7 @@ export const MISSIONS: MissionConfig[] = [
         },
       },
       {
-        unitClass: 'KESTREL', x: 2, y: 3,
+        unitClass: 'KESTREL', x: 2, y: 5,
         extraAbility: {
           id: 'spread-fire-east', name: 'Gale', damage: 0, pushDistance: 0,
           minRange: 1, maxRange: 4, epCost: 0, environmentEffect: 'GALE',
@@ -1563,9 +1563,9 @@ export const MISSIONS: MissionConfig[] = [
       },
     ],
     initialEnemies: [
-      { unitClass: 'HOUND', x: 4, y: 2 },
-      { unitClass: 'TORTOISE', x: 5, y: 1 },
-      { unitClass: 'DRONE', x: 6, y: 4 },
+      { unitClass: 'HOUND', x: 5, y: 3 },
+      { unitClass: 'TORTOISE', x: 7, y: 3 },
+      { unitClass: 'DRONE', x: 6, y: 2 },
     ],
     reinforcements: [],
   },

@@ -125,7 +125,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   const boardWidth = hex ? causewayStage.width : GRID_COLS * 100;
   const boardHeight = hex ? causewayStage.height : GRID_ROWS * 100;
   const center = (x: number, y: number) =>
-    hex ? causewayCenter(x, y, tiles[y]?.[x]?.terrain) : { x: x * 100 + 50, y: y * 100 + 50 };
+    hex ? causewayCenter(x, y) : { x: x * 100 + 50, y: y * 100 + 50 };
   const centerX = (x: number, y: number) => center(x, y).x;
   const centerY = (y: number, x = 0) => center(x, y).y;
   const selectedUnit = units.find((u) => u.id === selectedUnitId) ?? null;
@@ -302,7 +302,9 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
           <div className="relative flex-1 rounded-lg overflow-hidden border border-slate-900/70 shadow-md bg-[#2b3440]">
             {/* Painted 4:3 Combat Map Artwork Backdrop */}
             {hex ? (
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_45%,#485555,#202a2a)]" />
+              <img src={battlemap.src}
+                alt="Illustrated Aqueduct Ford with forested banks, stone terraces, and stepping stones"
+                className="absolute inset-0 h-full w-full object-contain pointer-events-none select-none" />
             ) : !mapImgError ? (
               <img
                 src={battlemap.src}
@@ -338,30 +340,10 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
               data-board-grid="true"
               aria-label={hex ? 'Tactical battlefield hex grid' : 'Tactical battlefield grid'}
             >
-              {hex && (
-                <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none"
-                  viewBox={`0 0 ${boardWidth} ${boardHeight}`}>
-                  <ellipse cx="555" cy="295" rx="475" ry="129" fill="#131b1b" opacity=".45" />
-                  {tiles.flat().map((tile) => {
-                    const mesh = causewayHex(tile);
-                    return <g key={`depth-${tile.x}-${tile.y}`} stroke="#252923" strokeWidth="1.2">
-                      {mesh.sides.map((points, index) => (
-                        <polygon key={index} points={points}
-                          fill={['#504a42', '#786552', '#aa906d'][index]} />
-                      ))}
-                    </g>;
-                  })}
-                </svg>
-              )}
               {tiles.map((row, y) =>
                 row.map((tile, x) => {
                   const unit = getUnitAt(units, x, y);
                   const mesh = hex ? causewayHex(tile) : null;
-                  const terrainImage = tile.terrain === 'CHASM' ? 'field005-water'
-                    : tile.terrain === 'THICKET' ? 'field005-trees'
-                    : tile.terrain === 'MONOLITH' ? 'field005-barricade'
-                    : tile.terrain === 'HIGH_GROUND' || tile.terrain === 'SHRINE' || x >= 5 ? 'field005-stone'
-                    : 'field005-grass';
                   const reachable = isReachable(x, y);
                   const targetable = isTargetable(x, y);
                   const isSelected = unit && unit.id === selectedUnitId;
@@ -511,6 +493,9 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         width: `${mesh.width / boardWidth * 100}%`,
                         height: `${mesh.height / boardHeight * 100}%`,
                         minHeight: 0,
+                        background: 'transparent',
+                        border: 0,
+                        boxShadow: 'none',
                         clipPath: mesh.clip,
                       } : undefined}
                       onClick={() => onTileClick(x, y)}
@@ -568,21 +553,36 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       {/* Sector Mutator Multi-Turn Hazard Warning Overlays */}
                       {mesh && (
                         <>
-                          <img src={`/assets/ironbloom/environment/${terrainImage}.webp`} alt=""
-                            className="absolute inset-0 h-full w-full object-cover pointer-events-none"
-                            style={{
-                              background: tile.terrain === 'CHASM' ? '#346d70' : '#a59572',
-                              filter: tile.terrain === 'CHASM' ? 'brightness(1.25) saturate(.8)' : undefined,
-                            }} />
-                          <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none z-10"
-                            viewBox="0 0 100 100" preserveAspectRatio="none">
-                            <polygon points={mesh.outline}
-                              fill={targetable ? '#fb923c40' : reachable ? '#38bdf831' : 'none'}
-                              stroke={isSelected ? '#38bdf8' : targetable ? '#fb923c' : reachable ? '#7dd3fc' : '#373626'}
-                              strokeWidth={isSelected || targetable || reachable ? 4 : 2} />
-                          </svg>
+                          {(isSelected || targetable || reachable || isThreatened || isHovered) && (
+                            <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                              viewBox="0 0 100 100" preserveAspectRatio="none">
+                              <polygon points={mesh.outline}
+                                fill={targetable ? '#dd713034' : isSelected || isHovered ? '#42b8d329' : 'none'}
+                                stroke={isThreatened ? '#dd573d' : targetable ? '#f38a40' : '#29abc6'}
+                                strokeDasharray={isThreatened || (reachable && !isSelected) ? '7 5' : undefined}
+                                strokeWidth={isSelected || targetable || isHovered ? 4 : 2.5} />
+                            </svg>
+                          )}
+                          {tile.terrain === 'MONOLITH' && (
+                            <MonolithSprite className="relative h-[85%] w-[72%] drop-shadow-md" />
+                          )}
+                          {tile.terrain === 'SHRINE' && (
+                            <ShrineSprite className="relative h-[85%] w-[72%] drop-shadow-md"
+                              damaged={(tile.shrineHp ?? 0) < (tile.shrineMaxHp ?? 4)} />
+                          )}
+                          {!!tile.fireTurns && (
+                            <span className="relative z-20 rounded bg-[#a32919] px-1 font-mono text-[8px] font-bold text-[#fff1cf]">
+                              FIRE · {tile.fireTurns}
+                            </span>
+                          )}
+                          {pushPreviewData?.finalX === x && pushPreviewData?.finalY === y && (
+                            <span className="relative z-20 rounded bg-slate-950 px-1 font-mono text-[8px] text-white">
+                              {pushPreviewData.label}
+                            </span>
+                          )}
                         </>
                       )}
+                      {!mesh && <>
                       {!!tile.fireTurns && (
                         <>
                           <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#fb923c] bg-[#ea580c]/25 pointer-events-none z-10" />
@@ -1498,25 +1498,32 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                           </div>
                         );
                       })}
+                      </>}
                     </button>
                   );
                 })
               )}
-              {hex && tokenView === 'ICON' && units.filter((unit) => unit.hp > 0).map((unit) => {
+              {hex && units.filter((unit) => unit.hp > 0).map((unit) => {
                 const point = center(unit.x, unit.y);
-                const construct = causewaySprites[unit.unitClass];
-                const pilot = unit.unitClass === 'AILURUS' ? 'raid004c-kael'
-                  : unit.unitClass === 'KESTREL' ? 'raid004c-tarin' : undefined;
+                const construct = tokenView === 'ICON' ? causewaySprites[unit.unitClass] : undefined;
+                const portrait = getUnitPortrait(unit);
+                const portraitKey = `ford-${unit.unitClass}-${unit.faction}`;
+                const pilot = tokenView === 'ICON'
+                  ? unit.unitClass === 'AILURUS' ? 'raid004c-kael' : unit.unitClass === 'KESTREL' ? 'raid004c-tarin' : undefined
+                  : undefined;
                 return (
                   <div key={unit.id} aria-hidden="true" className="pointer-events-none absolute flex flex-col items-center"
                     style={{
                       left: `${point.x / boardWidth * 100}%`, top: `${point.y / boardHeight * 100}%`,
-                      width: '10%', transform: 'translate(-50%, -75%)', zIndex: 10 + Math.floor(point.y / 26),
+                      width: '9%', transform: 'translate(-50%, -83%)', zIndex: 10 + Math.floor(point.y / 44),
                     }}>
                     <div className={`flex aspect-[5/4] w-full items-end justify-center drop-shadow-md ${pilot ? 'pl-[10%]' : ''}`}>
                       {pilot && <img className="mb-[6%] -mr-[13%] h-[84%] w-[37%] object-contain object-bottom"
                         src={`/assets/ironbloom/environment/${pilot}.webp`} alt="" />}
-                      {construct ? <img className="h-full w-[80%] object-contain object-bottom"
+                      {tokenView === 'PORTRAIT' && portrait && !imgErrors[portraitKey] ? (
+                        <img className="aspect-square w-[55%] rounded-full border-2 border-slate-900 bg-[#faf6f0] object-cover"
+                          src={portrait} alt="" onError={() => setImgErrors((prior) => ({ ...prior, [portraitKey]: true }))} />
+                      ) : construct ? <img className="h-full w-[80%] object-contain object-bottom"
                         src={`/assets/ironbloom/environment/${construct}.webp`} alt="" />
                         : <UnitSprite unitClass={unit.unitClass} className="h-[84%] w-[73%]" />}
                     </div>
@@ -1768,7 +1775,7 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
             <Compass className="w-3 h-3 text-[#fb923c]" />
             <span>{battlemap.label}</span>
           </span>
-          <span>{hex ? '8×6 Isometric Hex Battlefield' : '8×6 Basin Sector Grid'}</span>
+          <span>{hex ? 'Illustrated Hex Battlefield' : '8×6 Basin Sector Grid'}</span>
         </div>
       </div>
 

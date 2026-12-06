@@ -1,50 +1,39 @@
-import type { TerrainType, Tile, UnitClass } from '../types/game';
+import type { Tile, UnitClass } from '../types/game';
 
-export const causewayStage = { width: 1120, height: 475 };
+export const causewayStage = { width: 1679, height: 937 };
 export const causewaySprites: Partial<Record<UnitClass, string>> = {
   AILURUS: 'raid004c-ailurus',
   KESTREL: 'raid004c-kestrel',
   HOUND: 'raid004c-hound',
 };
 
-const corners = [[0, -50], [50, -25], [50, 25], [0, 50], [-50, 25], [-50, -25]] as const;
+// Register the logical odd-row grid to the painted banks. Columns D and E
+// follow the channel, except at the stepping stones in row five.
+const centers = [
+  [[316, 334], [457, 337], [651, 263], [747, 237], [820, 169], [1014, 193], [1150, 188], [1367, 186]],
+  [[271, 426], [439, 428], [655, 365], [748, 345], [841, 270], [966, 263], [1111, 246], [1395, 246]],
+  [[278, 513], [457, 499], [663, 458], [755, 449], [847, 400], [921, 338], [1117, 309], [1334, 332]],
+  [[344, 571], [509, 548], [722, 539], [814, 528], [930, 493], [1003, 414], [1183, 387], [1434, 405]],
+  [[469, 653], [621, 618], [782, 590], [853, 644], [972, 615], [1090, 584], [1175, 517], [1430, 475]],
+  [[586, 714], [740, 672], [935, 733], [1062, 685], [1191, 701], [1257, 593], [1351, 563], [1483, 513]],
+] as const;
 
-function elevation(terrain?: TerrainType): number {
-  if (terrain === 'CHASM') return 0;
-  if (terrain === 'HIGH_GROUND') return 37;
-  return 18;
-}
-
-function project(x: number, y: number, height: number) {
-  return { x: 40 + x + 0.44 * y, y: 58 + x * 0.12 + y * 0.54 - height };
-}
-
-export function causewayCenter(x: number, y: number, terrain?: TerrainType) {
-  return project(x * 100 + 50 + (y % 2 !== 0 ? 50 : 0), y * 75 + 50, elevation(terrain));
+export function causewayCenter(x: number, y: number) {
+  const [cx, cy] = centers[y]?.[x] ?? [
+    270 + x * 155 + (y % 2 ? 42 : 0),
+    200 + y * 90,
+  ];
+  return { x: cx, y: cy };
 }
 
 export function causewayHex(tile: Tile) {
-  const origin = causewayCenter(tile.x, tile.y, tile.terrain);
-  const points = corners.map(([x, y]) => ({
-    x: origin.x + x + y * 0.44,
-    y: origin.y + x * 0.12 + y * 0.54,
-  }));
-  const left = Math.min(...points.map(({ x }) => x));
-  const top = Math.min(...points.map(({ y }) => y));
-  const width = Math.max(...points.map(({ x }) => x)) - left;
-  const height = Math.max(...points.map(({ y }) => y)) - top;
-  const normalized = points.map(({ x, y }) => ({
-    x: (x - left) / width * 100, y: (y - top) / height * 100,
-  }));
-  const depth = elevation(tile.terrain) + 18;
-  const sides = [1, 2, 3].map((index) => {
-    const a = points[index];
-    const b = points[index + 1];
-    return `${a.x},${a.y} ${b.x},${b.y} ${b.x},${b.y + depth} ${a.x},${a.y + depth}`;
-  });
+  const point = causewayCenter(tile.x, tile.y);
+  const crossing = tile.y === 4 && (tile.x === 3 || tile.x === 4 || tile.x === 5);
+  const width = crossing ? 80 : 110;
+  const height = crossing ? 45 : 63;
+  const outline = '25,3 73,3 98,46 75,95 27,97 2,55';
   return {
-    left, top, width, height, sides,
-    clip: `polygon(${normalized.map(({ x, y }) => `${x}% ${y}%`).join(', ')})`,
-    outline: normalized.map(({ x, y }) => `${(x - 50) * .96 + 50},${(y - 50) * .96 + 50}`).join(' '),
+    left: point.x - width / 2, top: point.y - height / 2, width, height, outline,
+    clip: 'polygon(25% 3%, 73% 3%, 98% 46%, 75% 95%, 27% 97%, 2% 55%)',
   };
 }

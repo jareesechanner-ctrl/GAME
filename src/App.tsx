@@ -764,7 +764,8 @@ export default function App() {
         initEvents,
         undefined,
         mission.operationType ?? 'DEFENSE',
-        mission.mutatorId
+        mission.mutatorId,
+        mission.terrainTemplateId === 'aqueduct-ford'
       );
 
       const startingEp = mission.startingEp + (surgeActive ? 1 : 0);

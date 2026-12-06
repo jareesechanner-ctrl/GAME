@@ -148,6 +148,13 @@ export function getBattlemapForMission(
   operationType?: OperationType,
   missionId?: string
 ): { biome: BattlemapBiomeId; src: string; label: string } {
+  if (terrainTemplateId === 'aqueduct-ford') {
+    return {
+      biome: 'shattered-causeway',
+      src: '/assets/ironbloom/environment/aqueduct-ford-terrain.webp',
+      label: 'Aqueduct Ford',
+    };
+  }
   if (
     operationType === 'BATTLE_ROYALE' ||
     terrainTemplateId === 'crucible-ring' ||
