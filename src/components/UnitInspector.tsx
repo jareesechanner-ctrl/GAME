@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Crosshair, Flame, Magnet, Shield, Sprout, Swords, Zap } from 'lucide-react';
+import { CircleCheck, Crosshair, Flame, Info, Magnet, Shield, Sprout, Sword, Swords, Target, Zap } from 'lucide-react';
 import { AbilitySpec, CombatEvent, GridCoord, SectorMutatorId, Tile, Unit } from '../types/game';
 import { canTameTarget, getUnitAt } from '../utils/tactics';
 import {
@@ -27,6 +27,18 @@ interface UnitInspectorProps {
   onWaitUnit: (unitId: string) => void;
   onTameUnit?: (tamerId: string, targetId: string) => void;
 }
+
+const BATTLE_LOG_TONES = {
+  neutral: { icon: Info, label: 'Info', className: 'text-slate-500' },
+  player: { icon: Sword, label: 'Player action', className: 'text-slate-800' },
+  enemy: { icon: Swords, label: 'Enemy action', className: 'text-[#b91c1c]' },
+  objective: { icon: Target, label: 'Objective', className: 'text-[#c2410c] font-medium' },
+  success: { icon: CircleCheck, label: 'Success', className: 'text-[#166534] font-medium' },
+} satisfies Record<CombatEvent['tone'], {
+  icon: typeof Info;
+  label: string;
+  className: string;
+}>;
 
 const TERRAIN_INFO: Record<string, { name: string; effect: string }> = {
   PLAIN: { name: 'Stone Plinth', effect: 'Standard footing with no terrain modifier.' },
@@ -590,29 +602,22 @@ export const UnitInspector: React.FC<UnitInspectorProps> = ({
           {combatLog.length === 0 ? (
             <p className="text-xs text-slate-400">Awaiting first tactical order.</p>
           ) : (
-            combatLog.slice(0, 12).map((evt) => (
-              <div
-                key={evt.id}
-                className="text-xs leading-relaxed text-slate-600 flex items-baseline gap-2"
-              >
-                <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">
-                  T{evt.turn}
-                </span>
-                <span
-                  className={
-                    evt.tone === 'enemy'
-                      ? 'text-[#b91c1c]'
-                      : evt.tone === 'objective'
-                      ? 'text-[#c2410c] font-medium'
-                      : evt.tone === 'player'
-                      ? 'text-slate-800'
-                      : 'text-slate-500'
-                  }
-                >
-                  {evt.text}
-                </span>
-              </div>
-            ))
+            combatLog.slice(0, 12).map((evt) => {
+              const { icon: Icon, label, className } = BATTLE_LOG_TONES[evt.tone];
+              return (
+                <div key={evt.id} data-combat-tone={evt.tone}
+                  className="flex items-start gap-2 text-xs leading-relaxed">
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
+                    T{evt.turn}
+                  </span>
+                  <Icon aria-hidden="true" className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${className}`} />
+                  <span className={className}>
+                    <span className="sr-only">{label}: </span>
+                    {evt.text}
+                  </span>
+                </div>
+              );
+            })
           )}
         </div>
       </div>

@@ -3043,7 +3043,7 @@ export function resolveTameTarget(
     text: target.isPrize
       ? `${tamer.name} captured rival Prize ${target.name}! Clan Grudge increased.`
       : `${tamer.name} tamed wild ${target.name} for the Kennel.`,
-    tone: 'objective',
+    tone: 'success',
   });
 
   return {

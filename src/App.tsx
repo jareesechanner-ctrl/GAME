@@ -2489,7 +2489,7 @@ export default function App() {
                 text: `Forecast wager won! Exact prediction earned +1 Bonus EP${
                   runMode === 'CAMPAIGN' ? ' & +1 Sunpetal' : ''
                 }.`,
-                tone: 'objective',
+                tone: 'success',
               },
               ...prev,
             ]);

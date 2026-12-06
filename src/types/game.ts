@@ -226,7 +226,7 @@ export interface CombatEvent {
   id: string;
   turn: number;
   text: string;
-  tone: 'neutral' | 'player' | 'enemy' | 'objective';
+  tone: 'neutral' | 'player' | 'enemy' | 'objective' | 'success';
 }
 
 export type BattleStoryTrigger = 'TURN_1' | 'TURN_2' | 'BOSS_HALF_HP' | 'OBJECTIVE_SHIFT' | 'VICTORY';
