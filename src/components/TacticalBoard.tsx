@@ -176,7 +176,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
       const landTile = tiles[res.finalY]?.[res.finalX];
       let hazardLabel: string | null = null;
       if (res.collisionType !== 'CHASM' && res.collisionType !== 'VOLATILE_POD') {
-        if (landTile?.hazardWarning === 'RIFT_OPEN') hazardLabel = '→ Rift Trap!';
+        if (landTile?.fireTurns) hazardLabel = '→ Burning Thicket';
+        else if (landTile?.hazardWarning === 'RIFT_OPEN') hazardLabel = '→ Rift Trap!';
         else if (landTile?.hazardWarning === 'ASH_SQUALL') hazardLabel = '→ Squall Lane';
         else if (landTile?.hazardWarning === 'CONDUIT_SURGE') hazardLabel = '→ Arc Surge';
       }
@@ -471,6 +472,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                       aria-label={`Tile ${String.fromCharCode(65 + x)}${y + 1}, ${tile.terrain.toLowerCase()}${
                         tile.trap ? `, armed ${tile.trap.toLowerCase()}` : ''
                       }${
+                        tile.fireTurns ? ', burning thicket' : ''
+                      }${
                         tile.hazardWarning ? `, hazard ${tile.hazardWarning.toLowerCase()}` : ''
                       }${
                         unit ? `, ${unit.name}, ${unit.hp} of ${unit.maxHp} HP` : ''
@@ -515,6 +518,14 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         )}
 
                       {/* Sector Mutator Multi-Turn Hazard Warning Overlays */}
+                      {!!tile.fireTurns && (
+                        <>
+                          <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#fb923c] bg-[#ea580c]/25 pointer-events-none z-10" />
+                          <span className="absolute bottom-0.5 left-1 z-15 px-1 rounded-xs bg-[#9a3412] text-[#ffedd5] text-[7px] font-mono font-bold leading-tight pointer-events-none">
+                            FIRE · {tile.fireTurns}
+                          </span>
+                        </>
+                      )}
                       {tile.hazardWarning === 'RIFT_OPEN' && (
                         <>
                           <div className="absolute inset-0.5 rounded-sm border border-dashed border-[#a855f7] bg-[#7c3aed]/18 pointer-events-none z-10" />

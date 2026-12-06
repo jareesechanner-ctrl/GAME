@@ -114,6 +114,7 @@ import {
   moveAndTelegraphEnemies,
   resolveMutatorTurnShift,
   resolvePlayerAbility,
+  resolveBattlefieldFire,
   resolveTameTarget,
   telegraphMutatorHazards,
   totalBeaconHp,
@@ -653,9 +654,11 @@ export default function App() {
             : createPlayerUnit(s.unitClass, s.x, s.y);
         });
       }
-      return mission.playerSpawns.map((s) =>
-        createPlayerUnit(s.unitClass, s.x, s.y)
-      );
+      return mission.playerSpawns.map((spawn) => {
+        const unit = createPlayerUnit(spawn.unitClass, spawn.x, spawn.y);
+        if (spawn.extraAbility) unit.abilities = [...unit.abilities, spawn.extraAbility];
+        return unit;
+      });
     },
     [deployedCompanionIds, kennel]
   );
@@ -1956,14 +1959,16 @@ export default function App() {
           (p) => p.text.includes('Pod') || p.text.includes('Chasm')
         );
         const vfxBurst: Omit<CombatVfx, 'id'>[] = [...bossPhase.phaseVfx];
-        if (activeAbility.placeTrap) {
+        if (activeAbility.placeTrap || activeAbility.environmentEffect) {
           vfxBurst.push({
             kind: 'TRAP',
             fromX: selectedUnit.x,
             fromY: selectedUnit.y,
             toX: x,
             toY: y,
-            color: activeAbility.placeTrap === 'EMBER_MINE' ? '#ef4444' : '#22c55e',
+            color: activeAbility.placeTrap === 'EMBER_MINE' || activeAbility.environmentEffect === 'IGNITE'
+              ? '#ef4444'
+              : '#22c55e',
           });
           soundEngine.playTrapPlace();
         } else if (res.didHeal || activeAbility.shieldShrine) {
@@ -2417,6 +2422,13 @@ export default function App() {
           setUnits(workingUnits);
           setTiles(workingTiles);
         }
+
+        const fire = resolveBattlefieldFire(workingUnits, workingTiles, turn);
+        workingUnits = fire.units;
+        workingTiles = fire.tiles;
+        if (fire.killsAdded > 0) setEnemiesDefeated((count) => count + fire.killsAdded);
+        if (fire.popups.length > 0) pushPopups(fire.popups);
+        if (fire.events.length > 0) setCombatLog((prev) => [...fire.events, ...prev]);
 
         const actualPlinthHp =
           opType === 'ASSAULT'

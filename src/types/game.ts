@@ -96,6 +96,8 @@ export interface GridCoord {
   y: number;
 }
 
+export type EnvironmentEffect = 'BARRIER' | 'IGNITE' | 'GALE';
+
 export interface AbilitySpec {
   id: string;
   name: string;
@@ -106,6 +108,7 @@ export interface AbilitySpec {
   pushDistance: number;
   pullDistance?: number;
   placeTrap?: TrapType;
+  environmentEffect?: EnvironmentEffect;
   healAmount?: number;
   shieldShrine?: boolean;
   lineOfSightRequired?: boolean;
@@ -188,6 +191,7 @@ export interface Tile {
   stormState?: 'SAFE' | 'WARNING' | 'ACTIVE';
   hazardWarning?: TileHazardWarning;
   tempRiftOpened?: boolean;
+  fireTurns?: number;
   trap?: TrapType;
   trapOwner?: Faction;
 }
@@ -289,6 +293,7 @@ export interface MissionConfig {
     unitClass: PlayerUnitClass;
     x: number;
     y: number;
+    extraAbility?: AbilitySpec;
   }>;
   escortConvoySpawn?: GridCoord;
   objectiveShift?: ObjectiveShiftSpec;

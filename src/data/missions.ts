@@ -1516,4 +1516,56 @@ export const MISSIONS: MissionConfig[] = [
       ],
     },
   },
+  {
+    id: 'causeway-firebreak',
+    sectorCode: 'Skirmish',
+    title: 'Causeway Firebreak',
+    subtitle: 'Use stone and wildfire to protect the Sanctuary Plinth',
+    briefing: 'Raise a barrier behind a foe and use Kinetic Ram for collision damage. Ignite thicket with the Lantern Badger, then spread the fire one tile east with Kestrel. Fire harms both sides at the end of the round.',
+    operationType: 'DEFENSE',
+    terrainTemplateId: 'shattered-causeway',
+    totalTurns: 5,
+    startingEp: 2,
+    clanId: 'CINDER_PACK',
+    terrainRows: [
+      '....XX..',
+      '..TTT...',
+      '.S...T..',
+      '..TT....',
+      '....T.M.',
+      '....XX..',
+    ],
+    playerSpawns: [
+      {
+        unitClass: 'AILURUS', x: 2, y: 2,
+        extraAbility: {
+          id: 'raise-barrier', name: 'Raise Barrier', damage: 0, pushDistance: 0,
+          minRange: 1, maxRange: 3, epCost: 0, environmentEffect: 'BARRIER',
+          description: 'Turn an empty plain tile into a Monolith. It blocks movement and adds 2 collision damage.',
+        },
+      },
+      {
+        unitClass: 'BADGER', x: 1, y: 1,
+        extraAbility: {
+          id: 'ignite-thicket', name: 'Ignite', damage: 0, pushDistance: 0,
+          minRange: 1, maxRange: 3, epCost: 0, environmentEffect: 'IGNITE',
+          description: 'Ignite a thicket for two rounds. Any unit on fire at round end takes 2 damage.',
+        },
+      },
+      {
+        unitClass: 'KESTREL', x: 2, y: 3,
+        extraAbility: {
+          id: 'spread-fire-east', name: 'Gale', damage: 0, pushDistance: 0,
+          minRange: 1, maxRange: 4, epCost: 0, environmentEffect: 'GALE',
+          description: 'Target a fire to ignite the thicket one tile east.',
+        },
+      },
+    ],
+    initialEnemies: [
+      { unitClass: 'HOUND', x: 4, y: 2 },
+      { unitClass: 'TORTOISE', x: 5, y: 1 },
+      { unitClass: 'DRONE', x: 6, y: 4 },
+    ],
+    reinforcements: [],
+  },
 ];

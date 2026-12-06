@@ -16,6 +16,7 @@ import {
 } from '../types/game';
 import { getEffectiveAbilityRange } from '../data/mutators';
 import { createSeededRng } from './rng';
+import { resolveTerrainTarget } from './environmentDrill';
 
 export interface BanterCue {
   unitId: string;
@@ -322,7 +323,11 @@ export function getTargetableTiles(
       const occupant = getUnitAt(units, x, y);
       const tile = tiles[y][x];
 
-      if (ability.placeTrap) {
+      if (ability.environmentEffect) {
+        if (resolveTerrainTarget(ability.environmentEffect, tile, tiles[y][x + 1], !!occupant)) {
+          targets.push({ x, y });
+        }
+      } else if (ability.placeTrap) {
         if (isWalkableTerrain(tile.terrain) && !occupant && !tile.trap) {
           targets.push({ x, y });
         }
@@ -994,8 +999,27 @@ export function resolvePlayerAbility(
     return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
   }
 
+  const targetTile = tiles[targetY]?.[targetX];
+  if (!targetTile) {
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
+  if (ability.environmentEffect) {
+    const valid = getTargetableTiles(attacker, ability, tiles, units).some(
+      ({ x, y }) => x === targetX && y === targetY
+    );
+    const effect = valid
+      ? resolveTerrainTarget(ability.environmentEffect, targetTile, tiles[targetY][targetX + 1],
+        !!getUnitAt(units, targetX, targetY))
+      : null;
+    if (effect) {
+      attacker.hasActed = true;
+      tiles[effect.tile.y][effect.tile.x] = effect.tile;
+      popups.push({ id: makeId('pop'), x: effect.tile.x, y: effect.tile.y, text: effect.label, tone: 'push' });
+      events.push({ id: makeId('evt'), turn, text: `${attacker.name}: ${effect.label}.`, tone: 'player' });
+    }
+    return { units, tiles, popups, events, banterCues, collisionsAdded, killsAdded, didCollide, didHeal };
+  }
   attacker.hasActed = true;
-  const targetTile = tiles[targetY][targetX];
 
   // Trap Deployment Ability
   if (ability.placeTrap) {
@@ -1579,6 +1603,18 @@ export function previewPlayerAbilityHover(
   if (!attacker || !tileBefore) return null;
 
   const coordLabel = `${String.fromCharCode(65 + targetX)}${targetY + 1}`;
+
+  if (ability.environmentEffect) {
+    const effect = resolveTerrainTarget(ability.environmentEffect, tileBefore, tilesIn[targetY][targetX + 1],
+      !!getUnitAt(unitsIn, targetX, targetY));
+    if (!effect) return null;
+    const destination = `${String.fromCharCode(65 + effect.tile.x)}${effect.tile.y + 1}`;
+    return {
+      x: targetX, y: targetY, kind: 'TRAP', title: `${ability.name} · ${destination}`,
+      headline: effect.label, effects: [ability.description],
+      isLethal: false, lethalCount: 0, secondaryHits: [],
+    };
+  }
 
   if (ability.placeTrap) {
     const isMine = ability.placeTrap === 'EMBER_MINE';
@@ -3122,7 +3158,9 @@ export function moveAndTelegraphEnemies(
         posTile?.terrain
       );
       const stormPenalty =
-        posTile?.stormState === 'ACTIVE'
+        posTile?.fireTurns
+          ? -1000
+          : posTile?.stormState === 'ACTIVE'
           ? -95
           : posTile?.stormState === 'WARNING' || posTile?.hazardWarning === 'RIFT_OPEN'
           ? -22
@@ -3254,4 +3292,31 @@ export function moveAndTelegraphEnemies(
   }
 
   return units.filter((u) => u.hp > 0);
+}
+
+export function resolveBattlefieldFire(units: Unit[], tiles: Tile[][], turn: number) {
+  const popups: FloatingPopup[] = [];
+  const events: CombatEvent[] = [];
+  let killsAdded = 0;
+  if (!tiles.some((row) => row.some((tile) => tile.fireTurns))) {
+    return { units, tiles, popups, events, killsAdded };
+  }
+  const nextUnits = units.map((unit) => {
+    if (unit.hp <= 0 || !tiles[unit.y]?.[unit.x]?.fireTurns) return unit;
+    const damage = Math.min(unit.hp, 2);
+    const hp = unit.hp - damage;
+    if (hp === 0 && unit.faction === 'ENEMY') killsAdded++;
+    popups.push({ id: makeId('pop'), x: unit.x, y: unit.y, text: `−${damage} Fire`, tone: 'damage' });
+    events.push({ id: makeId('evt'), turn, text: `${unit.name} took ${damage} fire damage.`, tone: 'objective' });
+    return { ...unit, hp };
+  });
+  const nextTiles = tiles.map((row) => row.map((tile) => {
+    if (!tile.fireTurns) return tile;
+    return {
+      ...tile,
+      fireTurns: tile.fireTurns - 1,
+      terrain: tile.fireTurns === 1 ? 'PLAIN' as const : tile.terrain,
+    };
+  }));
+  return { units: nextUnits, tiles: nextTiles, popups, events, killsAdded };
 }
