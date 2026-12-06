@@ -244,12 +244,10 @@ export function getUnitAt(units: Unit[], x: number, y: number): Unit | undefined
   return units.find((u) => u.hp > 0 && u.x === x && u.y === y);
 }
 
-export function getReachableTiles(
-  unit: Unit,
-  tiles: Tile[][],
-  units: Unit[]
-): GridCoord[] {
-  if (unit.hasMoved || unit.rooted) return [];
+function findMovementPaths(unit: Unit, tiles: Tile[][], units: Unit[]) {
+  const destinations = new Map<string, GridCoord>();
+  const previous = new Map<string, GridCoord>();
+  if (unit.hasMoved || unit.rooted) return { destinations, previous };
 
   const bestDist = new Map<string, number>();
   const queue: Array<{ x: number; y: number; dist: number }> = [
@@ -257,7 +255,6 @@ export function getReachableTiles(
   ];
   bestDist.set(`${unit.x},${unit.y}`, 0);
 
-  const reachableMap = new Map<string, GridCoord>();
   const hex = isHexBoard(tiles);
 
   while (queue.length > 0) {
@@ -267,7 +264,7 @@ export function getReachableTiles(
     if (cur.dist > (bestDist.get(curKey) ?? Infinity)) continue;
 
     if (cur.dist > 0 && !getUnitAt(units, cur.x, cur.y)) {
-      reachableMap.set(curKey, { x: cur.x, y: cur.y });
+      destinations.set(curKey, { x: cur.x, y: cur.y });
     }
     if (cur.dist >= unit.moveRange) continue;
 
@@ -286,12 +283,31 @@ export function getReachableTiles(
       const key = `${nx},${ny}`;
       if (!bestDist.has(key) || bestDist.get(key)! > nextDist) {
         bestDist.set(key, nextDist);
+        previous.set(key, { x: cur.x, y: cur.y });
         queue.push({ x: nx, y: ny, dist: nextDist });
       }
     }
   }
 
-  return Array.from(reachableMap.values());
+  return { destinations, previous };
+}
+
+export function getReachableTiles(unit: Unit, tiles: Tile[][], units: Unit[]): GridCoord[] {
+  return Array.from(findMovementPaths(unit, tiles, units).destinations.values());
+}
+
+export function getMovementRoute(unit: Unit, destination: GridCoord, tiles: Tile[][], units: Unit[]): GridCoord[] {
+  const { destinations, previous } = findMovementPaths(unit, tiles, units);
+  const key = `${destination.x},${destination.y}`;
+  if (!destinations.has(key)) return [];
+
+  const route = [destination];
+  let parent = previous.get(key);
+  while (parent) {
+    route.push(parent);
+    parent = previous.get(`${parent.x},${parent.y}`);
+  }
+  return route.reverse();
 }
 
 export function getTargetableTiles(

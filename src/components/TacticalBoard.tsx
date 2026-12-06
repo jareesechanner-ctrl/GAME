@@ -24,6 +24,7 @@ import {
   computePushVector,
   findBoardComboHighlights,
   getUnitAt,
+  getMovementRoute,
   previewMoveAndStrikeOptions,
   previewPlayerAbilityHover,
   previewPush,
@@ -142,6 +143,13 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
   const isTargetable = (x: number, y: number) =>
     targetableTiles.some((c) => c.x === x && c.y === y);
 
+  const movementRoute = hex && selectedUnit && hoveredCoord &&
+    isReachable(hoveredCoord.x, hoveredCoord.y) && !isTargetable(hoveredCoord.x, hoveredCoord.y)
+    ? getMovementRoute(selectedUnit, hoveredCoord, tiles, units)
+    : [];
+  const routePoints = (route: GridCoord[]) =>
+    route.map(({ x, y }) => `${centerX(x, y)},${centerY(y, x)}`).join(' ');
+
   // Compute push or pull preview when hovering a targetable enemy with a displacement ability
   let pushPreviewData: {
     target: Unit;
@@ -150,6 +158,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
     finalX: number;
     finalY: number;
     label: string;
+    path: GridCoord[];
+    collision?: GridCoord;
     isHazard?: boolean;
   } | null = null;
 
@@ -205,6 +215,14 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
           ? stepOnBoard(hex, res.finalX, res.finalY, vec.x, vec.y)
           : { x: res.finalX, y: res.finalY })
         : stepOnBoard(false, targetUnit.x, targetUnit.y, vec.x, vec.y);
+      const path = [{ x: targetUnit.x, y: targetUnit.y }];
+      if (hex) {
+        while (path.length <= dispDist) {
+          const last = path[path.length - 1];
+          if (last.x === arrow.x && last.y === arrow.y) break;
+          path.push(stepOnBoard(hex, last.x, last.y, vec.x, vec.y));
+        }
+      }
       pushPreviewData = {
         target: targetUnit,
         arrowX: arrow.x,
@@ -212,6 +230,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
         finalX: res.finalX,
         finalY: res.finalY,
         label,
+        path,
+        collision: res.collisionCoord,
         isHazard: Boolean(hazardLabel),
       };
     }
@@ -512,6 +532,8 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                         tile.hazardWarning ? `, hazard ${tile.hazardWarning.toLowerCase()}` : ''
                       }${
                         unit ? `, ${unit.name}, ${unit.hp} of ${unit.maxHp} HP` : ''
+                      }${mesh && tile.terrain === 'SHRINE'
+                        ? `, Sanctuary Plinth, ${tile.shrineHp ?? 0} of ${tile.shrineMaxHp ?? 4} HP` : ''
                       }${moveDestination ? ', available move destination' : ''}${tilePreview ? `, Preview: ${tilePreview.headline}` : ''}${
                         activeMovePreview && activeMovePreview.targets.length > 0
                           ? `, ${activeMovePreview.targets.length} targets in range after move`
@@ -576,19 +598,17 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                           {tile.terrain === 'MONOLITH' && (
                             <MonolithSprite className="relative h-[85%] w-[72%] drop-shadow-md" />
                           )}
-                          {tile.terrain === 'SHRINE' && (
-                            <ShrineSprite className="relative h-[85%] w-[72%] drop-shadow-md"
-                              damaged={(tile.shrineHp ?? 0) < (tile.shrineMaxHp ?? 4)} />
-                          )}
+
                           {!!tile.fireTurns && (
                             <span className="relative z-20 rounded bg-[#a32919] px-1 font-mono text-[8px] font-bold text-[#fff1cf]">
                               FIRE · {tile.fireTurns}
                             </span>
                           )}
-                          {pushPreviewData?.finalX === x && pushPreviewData?.finalY === y && (
-                            <span className="relative z-20 rounded bg-slate-950 px-1 font-mono text-[8px] text-white">
-                              {pushPreviewData.label}
-                            </span>
+                          {pushPreviewData?.finalX === x && pushPreviewData.finalY === y && (
+                            <svg aria-hidden="true" className="absolute inset-0 z-20 h-full w-full pointer-events-none"
+                              viewBox="0 0 100 100" preserveAspectRatio="none">
+                              <polygon points={mesh.outline} fill="#fc8c3944" stroke="#ffb975" strokeWidth="4" />
+                            </svg>
                           )}
                         </>
                       )}
@@ -1513,6 +1533,30 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   );
                 })
               )}
+              {hex && tiles.flat().filter((tile) => tile.terrain === 'SHRINE').map((tile) => {
+                const point = center(tile.x, tile.y);
+                const hp = tile.shrineHp ?? 0;
+                const maxHp = tile.shrineMaxHp ?? 4;
+                const state = hp === 0 ? 'destroyed' : hp < maxHp ? 'damaged' : 'intact';
+                return (
+                  <div key={`plinth-${tile.x}-${tile.y}`} aria-hidden="true"
+                    data-plinth-state={state} className="pointer-events-none absolute flex flex-col items-center"
+                    style={{
+                      left: `${point.x / boardWidth * 100}%`, top: `${point.y / boardHeight * 100}%`,
+                      width: '13%', transform: 'translate(-50%, -87%)', zIndex: 10 + Math.floor(point.y / 44),
+                    }}>
+                    <div className={`aspect-square w-full bg-no-repeat drop-shadow-md ${tile.shrineShielded && hp > 0 ? 'drop-shadow-[0_0_6px_#6ee7f8]' : ''}`}
+                      style={{
+                        backgroundImage: 'url(/assets/ironbloom/environment/aqueduct-plinth-states.webp)',
+                        backgroundSize: '300% 100%',
+                        backgroundPosition: `${state === 'intact' ? 0 : state === 'damaged' ? 50 : 100}% 0`,
+                      }} />
+                    <span className="rounded-sm bg-slate-950 px-1 text-[8px] font-semibold leading-tight text-amber-100">
+                      {hp}/{maxHp} HP
+                    </span>
+                  </div>
+                );
+              })}
               {hex && units.filter((unit) => unit.hp > 0).map((unit) => {
                 const point = center(unit.x, unit.y);
                 const construct = tokenView === 'ICON' ? causewaySprites[unit.unitClass] : undefined;
@@ -1641,8 +1685,20 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                 );
               })}
 
+              {movementRoute.length > 1 && (
+                <g data-movement-preview="true" strokeLinejoin="round" strokeLinecap="round">
+                  <polyline points={routePoints(movementRoute)} fill="none" stroke="#102e38" strokeWidth="10" />
+                  <polyline points={routePoints(movementRoute)} fill="none" stroke="#a3f1ff" strokeWidth="5" />
+                  {movementRoute.slice(1).map(({ x, y }, index) => (
+                    <circle key={`${x}-${y}`} cx={centerX(x, y)} cy={centerY(y, x)}
+                      r={index === movementRoute.length - 2 ? 10 : 5}
+                      fill="#a3f1ff" stroke="#102e38" strokeWidth="3" />
+                  ))}
+                </g>
+              )}
+
               {/* Move-to-Strike Vectors from Hovered Blue Move Tile */}
-              {moveTilePreview &&
+              {moveTilePreview && !hex &&
                 moveTilePreview.targets.map((tgt) => (
                   <line
                     key={`mv-tgt-${tgt.x}-${tgt.y}`}
@@ -1657,7 +1713,22 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   />
                 ))}
 
-              {pushPreviewData && (
+              {hex && pushPreviewData && (
+                <g data-shove-preview="true">
+                  <polyline points={routePoints(pushPreviewData.path)} fill="none"
+                    stroke="#432719" strokeWidth="10" strokeLinejoin="round" />
+                  <polyline points={routePoints(pushPreviewData.path)} fill="none"
+                    stroke="#fb923c" strokeWidth="5" strokeLinejoin="round" markerEnd="url(#push-arrow)" />
+                  <g transform={`translate(${centerX(pushPreviewData.arrowX, pushPreviewData.arrowY)}, ${centerY(pushPreviewData.arrowY, pushPreviewData.arrowX)})`}>
+                    {pushPreviewData.collision && <path d="M-10 -10l20 20m-20 0l20-20" stroke="#fff0bd" strokeWidth="4" />}
+                    <text x="0" y="-20" textAnchor="middle" fill="#fff0bd" stroke="#392219"
+                      strokeWidth="6" paintOrder="stroke" fontSize="22" fontWeight="750">
+                      {pushPreviewData.label}
+                    </text>
+                  </g>
+                </g>
+              )}
+              {!hex && pushPreviewData && (
                 <line
                   x1={centerX(pushPreviewData.target.x, pushPreviewData.target.y)}
                   y1={centerY(pushPreviewData.target.y, pushPreviewData.target.x)}
