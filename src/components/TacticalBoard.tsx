@@ -595,15 +595,6 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                               )}
                             </svg>
                           )}
-                          {tile.terrain === 'MONOLITH' && (
-                            <MonolithSprite className="relative h-[85%] w-[72%] drop-shadow-md" />
-                          )}
-
-                          {!!tile.fireTurns && (
-                            <span className="relative z-20 rounded bg-[#a32919] px-1 font-mono text-[8px] font-bold text-[#fff1cf]">
-                              FIRE · {tile.fireTurns}
-                            </span>
-                          )}
                           {pushPreviewData?.finalX === x && pushPreviewData.finalY === y && (
                             <svg aria-hidden="true" className="absolute inset-0 z-20 h-full w-full pointer-events-none"
                               viewBox="0 0 100 100" preserveAspectRatio="none">
@@ -1533,6 +1524,27 @@ export const TacticalBoard: React.FC<TacticalBoardProps> = ({
                   );
                 })
               )}
+              {hex && tiles.flat().filter((tile) => tile.terrain === 'MONOLITH' || tile.fireTurns).map((tile) => {
+                const point = center(tile.x, tile.y);
+                const burning = Boolean(tile.fireTurns);
+                const art = burning ? 'aqueduct-burning-brush' : 'aqueduct-stone-barrier';
+                return (
+                  <div key={`hazard-${tile.x}-${tile.y}`} aria-hidden="true"
+                    data-hazard-art={burning ? 'fire' : 'barrier'}
+                    className="pointer-events-none absolute flex flex-col items-center"
+                    style={{
+                      left: `${point.x / boardWidth * 100}%`, top: `${point.y / boardHeight * 100}%`,
+                      width: burning ? '8%' : '7%', transform: 'translate(-50%, -76%)',
+                      zIndex: 10 + Math.floor(point.y / 44),
+                    }}>
+                    <img src={`/assets/ironbloom/environment/${art}.webp`} alt=""
+                      className="aspect-square w-full object-contain object-bottom drop-shadow-md" />
+                    {burning && (
+                      <span className="rounded bg-[#a32919] px-1 font-mono text-[8px] font-bold text-[#fff1cf]">FIRE · {tile.fireTurns}</span>
+                    )}
+                  </div>
+                );
+              })}
               {hex && tiles.flat().filter((tile) => tile.terrain === 'SHRINE').map((tile) => {
                 const point = center(tile.x, tile.y);
                 const hp = tile.shrineHp ?? 0;
